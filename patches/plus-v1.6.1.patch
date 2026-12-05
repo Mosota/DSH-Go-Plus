@@ -6613,7 +6613,7 @@ index 86f03524d..e9b058622 100644
      'visualReplies': s.visualReplies,
    };
 diff --git a/app/lib/l10n/app_en.arb b/app/lib/l10n/app_en.arb
-index 218bde34f..682dbb16e 100644
+index 218bde34f..f92302fa0 100644
 --- a/app/lib/l10n/app_en.arb
 +++ b/app/lib/l10n/app_en.arb
 @@ -3,8 +3,8 @@
@@ -7065,37 +7065,18 @@ index 218bde34f..682dbb16e 100644
    "tavernStorybookContents": "Contents",
    "tavernStorybookChapter": "Chapter {n}",
    "tavernStorybookSaved": "Saved to photos",
-@@ -8078,29 +8078,6 @@
-   "tavernPackCastUnproven": "Can't confirm this character was imported from this pack",
-   "tavernPackCastOtherVersion": "The linked character comes from another version of this pack",
-   "tavernPackExportChanged": "The export's sources or options changed; preview again",
--  "tavernScripts": "Script library",
--  "tavernScriptsEmpty": "No global scripts yet",
--  "tavernScriptsEmptyMessage": "Import a script JSON from Tavern Helper; the ones turned on run on the whole-page canvas.",
--  "tavernScriptsImport": "Import scripts",
--  "tavernScriptsImported": "{count, plural, =1{Added a script to the library} other{Added {count} scripts to the library}}",
--  "tavernScriptsExportAll": "Export all",
--  "tavernScriptsOrder": "Reorder",
--  "tavernScriptsOrderNote": "They run top to bottom. Drag the handle on the right to move one.",
--  "tavernScriptCount": "{count}",
--  "tavernScriptUnnamed": "Untitled script",
--  "tavernScriptOpenFolder": "Open folder",
--  "tavernScriptExport": "Export",
--  "tavernScriptDelete": "Delete",
--  "tavernScriptDeleteTitle": "Delete {name}?",
--  "tavernScriptDeleteMessage": "Its variables and buttons go with it. It can't be brought back.",
--  "tavernChatScripts": "Scripts",
--  "tavernChatScriptsNote": "In the order they run",
--  "tavernScriptSourceGlobal": "Global",
--  "tavernScriptSourcePreset": "Preset",
--  "tavernScriptSourceCard": "Card",
--  "tavernChatScriptsSkipped": "{count, plural, =1{A script didn't run} other{{count} scripts didn't run}}",
+@@ -8099,8 +8099,8 @@
+   "tavernScriptSourcePreset": "Preset",
+   "tavernScriptSourceCard": "Card",
+   "tavernChatScriptsSkipped": "{count, plural, =1{A script didn't run} other{{count} scripts didn't run}}",
 -  "updateCheck": "Check for updates",
 -  "updateAutoCheck": "Check automatically",
++  "updateCheck": "Check upstream updates",
++  "updateAutoCheck": "Check for upstream updates automatically",
    "updateAutoCheckDaily": "Once a day",
    "updateTileDownloading": "Downloading",
    "updateTileDownloadingPercent": "Downloading {percent}%",
-@@ -8126,13 +8103,13 @@
+@@ -8126,13 +8126,13 @@
    "updateFreeSpaceRetry": "Free up space and try again.",
    "updateSpaceRequired": "About {size} of free space needed. Free up space and try again.",
    "updateSettingsOpenFailed": "Couldn’t open system settings",
@@ -7111,7 +7092,7 @@ index 218bde34f..682dbb16e 100644
    "updateWrongPackage": "This isn’t a DSH package",
    "updateWrongPackageMessage": "The wrong file was downloaded and deleted. Try again later.",
    "updateDowngradeBlocked": "Can’t install an older version",
-@@ -8151,7 +8128,7 @@
+@@ -8151,7 +8151,7 @@
    "updateNewVersionFound": "New version available",
    "updateReleaseNotes": "What’s new",
    "updateNoReleaseNotes": "No release notes for this version.",
@@ -7120,7 +7101,7 @@ index 218bde34f..682dbb16e 100644
    "updateNoCompatiblePackage": "No package for this phone",
    "updateDownloading": "Downloading",
    "updateDownloadSource": "Via {source}",
-@@ -8162,7 +8139,7 @@
+@@ -8162,7 +8162,7 @@
    "updateConfirmInstallNote": "Confirm installation in the system prompt",
    "updatePackageDownloaded": "Package downloaded",
    "updateReadyToInstall": "Verified and ready to install.",
@@ -7129,20 +7110,21 @@ index 218bde34f..682dbb16e 100644
    "updateAllowInstallMessage": "Turn on “Install unknown apps” in system settings. Installation resumes when you return.",
    "updateOpenReleasePage": "Open release page",
    "updateUpdateNow": "Update now",
-@@ -8184,10 +8161,10 @@
+@@ -8184,10 +8184,10 @@
    "updateNoPackage": "No package for this release yet. Check the release page.",
    "updateDownloadingPercent": "Downloading {percent}%",
    "usageStatsTitle": "Send anonymous usage stats",
 -  "usageStatsSection": "Improve DSH Go",
+-  "usageStatsFooter": "This switch controls dsh-go’s own statistics: feature counts (tavern messages, companion room visits and voice calls included), the token counts model replies report, versions, phone maker and model, and system version. It includes no chats, character cards, files or accounts, and does not control Google ML Kit SDK statistics.",
 +  "usageStatsSection": "Improve DSH Go Plus",
-   "usageStatsFooter": "This switch controls dsh-go’s own statistics: feature counts (tavern messages, companion room visits and voice calls included), the token counts model replies report, versions, phone maker and model, and system version. It includes no chats, character cards, files or accounts, and does not control Google ML Kit SDK statistics.",
++  "usageStatsFooter": "This switch controls dsh-go’s own usage counts, versions, phone maker and model, and system version statistics. It includes no chats, files or accounts, and does not control Google ML Kit SDK statistics.",
    "usageNoticeBody": "No chats or personal info.\nTurn off anytime.",
 -  "usageUpgradeNotice": "New: anonymous usage stats, to help improve DSH Go.\nNo chats or personal info.",
 +  "usageUpgradeNotice": "New: anonymous usage stats, to help improve DSH Go Plus.\nNo chats or personal info.",
    "usageV4Welcome": "Daily usage and token counts. No chats. Turn off anytime.",
    "usageV4Notice": "Anonymous stats summarize feature results, model usage and abnormal exits. No chats.",
    "usageUpgradeLearn": "Learn more",
-@@ -8232,7 +8209,7 @@
+@@ -8232,7 +8232,7 @@
    "viewBalanceChecking": "Checking balance…",
    "viewBalanceCheckFailed": "Can’t check balance right now",
    "viewBalanceNoAlert": "Off",
@@ -7151,7 +7133,7 @@ index 218bde34f..682dbb16e 100644
    "viewBalanceTurnOff": "Turn off",
    "viewBalanceBelow": "Below {value}",
    "viewBalanceAlert": "Low balance alert",
-@@ -8372,7 +8349,7 @@
+@@ -8372,7 +8372,7 @@
    "viewTipImageZoom": "In the image viewer, double-tap or pinch to zoom; long-press to save",
    "viewTipQueuedRecall": "A queued message can be pulled back into the composer to edit",
    "viewTipKeyboard": "With a keyboard: Ctrl+Enter sends, Esc twice stops",
@@ -7160,7 +7142,7 @@ index 218bde34f..682dbb16e 100644
    "viewTipShareSelect": "When sharing a chat, long-press and slide to pick several messages at once",
    "viewTipChartDrag": "Drag across a chart in a reply to read each point",
    "viewTipCopyPath": "Long-press a file in a changes card to copy its path",
-@@ -8442,7 +8419,7 @@
+@@ -8442,7 +8442,7 @@
    "viewModelManageProviders": "Manage providers",
    "viewContinuePrompt": "Continue the chat attached here:",
    "viewContinueRange": "Turns {first}–{second} of {third, plural, =1{1 turn} other{{third} turns}}",
@@ -7169,7 +7151,7 @@ index 218bde34f..682dbb16e 100644
    "viewContinueUser": "\n## User\n\n",
    "viewImageCount": "{count, plural, =1{1 image} other{{count} images}}",
    "viewContinueAttachments": "\n(Attachments: {value})\n",
-@@ -8458,11 +8435,11 @@
+@@ -8458,11 +8458,11 @@
    "viewShareNoPermission": "No storage permission. Couldn’t save.",
    "viewShareOpenFailed": "Couldn’t open share sheet",
    "viewShareLinkFailed": "Couldn’t create link. Try again later.",
@@ -7183,7 +7165,7 @@ index 218bde34f..682dbb16e 100644
    "viewShareWebHint": "Opens in any browser, even offline",
    "viewShareMarkdownHint": "Plain text, readable anywhere",
    "viewShareLinkHint": "End-to-end encrypted. The server can’t see your content.",
-@@ -8777,7 +8754,7 @@
+@@ -8777,7 +8777,7 @@
    "workshopAbout": "About",
    "workshopNoDescription": "The author didn't write a description.",
    "workshopSource": "Source",
@@ -7192,38 +7174,8 @@ index 218bde34f..682dbb16e 100644
    "workshopInstalledVersion": "Installed {version}",
    "workshopUpdateTo": "Update to {version}",
    "workshopInstalledWithdrawn": "The version you installed has been withdrawn. It still works; update if a newer version is listed, otherwise consider removing it.",
-@@ -9088,5 +9065,28 @@
-   "workspaceRecoveryUnavailable": "This version does not support workspace index recovery. Check the local engine status and update the app.",
-   "workspaceRecoveryRestartIncomplete": "The index mode changed, but the engine has not been confirmed stopped or restarted. Wait for it to stop before starting it again.",
-   "workspaceRecoverySaveFailed": "The index mode could not be saved. No new start was requested. Check the local engine status and logs.",
--  "workspaceRecoveryFailed": "The operation did not finish. Check the local engine status and logs. This page shows whether the index mode changed."
-+  "workspaceRecoveryFailed": "The operation did not finish. Check the local engine status and logs. This page shows whether the index mode changed.",
-+  "tavernScripts": "Script library",
-+  "tavernScriptsEmpty": "No global scripts yet",
-+  "tavernScriptsEmptyMessage": "Import a script JSON from Tavern Helper; the ones turned on run on the whole-page canvas.",
-+  "tavernScriptsImport": "Import scripts",
-+  "tavernScriptsImported": "{count, plural, =1{Added a script to the library} other{Added {count} scripts to the library}}",
-+  "tavernScriptsExportAll": "Export all",
-+  "tavernScriptsOrder": "Reorder",
-+  "tavernScriptsOrderNote": "They run top to bottom. Drag the handle on the right to move one.",
-+  "tavernScriptCount": "{count}",
-+  "tavernScriptUnnamed": "Untitled script",
-+  "tavernScriptOpenFolder": "Open folder",
-+  "tavernScriptExport": "Export",
-+  "tavernScriptDelete": "Delete",
-+  "tavernScriptDeleteTitle": "Delete {name}?",
-+  "tavernScriptDeleteMessage": "Its variables and buttons go with it. It can't be brought back.",
-+  "tavernChatScripts": "Scripts",
-+  "tavernChatScriptsNote": "In the order they run",
-+  "tavernScriptSourceGlobal": "Global",
-+  "tavernScriptSourcePreset": "Preset",
-+  "tavernScriptSourceCard": "Card",
-+  "tavernChatScriptsSkipped": "{count, plural, =1{A script didn't run} other{{count} scripts didn't run}}",
-+  "updateCheck": "Check for updates",
-+  "updateAutoCheck": "Check automatically"
- }
 diff --git a/app/lib/l10n/app_zh.arb b/app/lib/l10n/app_zh.arb
-index 3438a0dae..c9c8b677d 100644
+index 3438a0dae..905129f68 100644
 --- a/app/lib/l10n/app_zh.arb
 +++ b/app/lib/l10n/app_zh.arb
 @@ -3,8 +3,8 @@
@@ -7649,32 +7601,34 @@ index 3438a0dae..c9c8b677d 100644
    "@shellSkillInstallPrompt": {
      "placeholders": {
        "skill": {
-@@ -12618,7 +12618,7 @@
+@@ -12618,9 +12618,8 @@
    "speechCallVisualMono": "细线",
    "speechCallVisualGlass": "光球",
    "speechInsecure": "这个云端服务的地址不是 https，Key 不能这样发出去",
 -  "starPromptTitle": "{hours, plural, =0{本鱼已经在 DSH Go 里陪你半个小时啦⁠~} =1{本鱼已经在 DSH Go 里陪你一个小时啦⁠~} other{本鱼已经在 DSH Go 里陪你 {hours} 个小时啦⁠~}}",
 +  "starPromptTitle": "{hours, plural, =0{本鱼已经在 DSH Go Plus 里陪你半个小时啦⁠~} =1{本鱼已经在 DSH Go Plus 里陪你一个小时啦⁠~} other{本鱼已经在 DSH Go Plus 里陪你 {hours} 个小时啦⁠~}}",
    "@starPromptTitle": {
-     "description": "The star prompt's first line. hours is the whole hours of use so far, rounded down; 0 is half an hour (the first ask comes after 30 minutes). The word joiner keeps the ~ on the line of the word before it.",
+-    "description": "The star prompt's first line. hours is the whole hours of use so far, rounded down; 0 is half an hour (the first ask comes after 30 minutes). The word joiner keeps the ~ on the line of the word before it.",
      "placeholders": {
-@@ -12652,12 +12652,10 @@
+       "hours": {
+         "type": "int"
+@@ -12652,12 +12651,9 @@
    "starPromptStar": "去 GitHub 点 Star",
    "starPromptDone": "已经点过啦",
    "starPromptLater": "下次再说",
 -  "starSettingsTitle": "给 DSH Go 点个 star",
 -  "starMonthTitle": "DSH Go 满月啦⁠~",
 -  "@starMonthTitle": {
-+  "starSettingsTitle": "给 DSH Go Plus 点个 star",
-+  "starMonthTitle": "DSH Go Plus 满月啦⁠~",
-     "description": "The one-month anniversary ask's title (shown once to everyone, the public beta's first month). The word joiner keeps the ~ with the word before it."
+-    "description": "The one-month anniversary ask's title (shown once to everyone, the public beta's first month). The word joiner keeps the ~ with the word before it."
 -  },
 -  "starMonthBody": "公测一个月，DSH Go 发了 20 多个版本、加了超多新功能，而且一直免费开源。Star 越多，就有越多人能发现它——满月这天，能不能点一颗支持一下？",
++  "starSettingsTitle": "给 DSH Go Plus 点个 star",
++  "starMonthTitle": "DSH Go Plus 满月啦⁠~",
 +  "starMonthBody": "公测一个月，DSH Go Plus 发了 20 多个版本、加了超多新功能，而且一直免费开源。Star 越多，就有越多人能发现它——满月这天，能不能点一颗支持一下？",
    "starMonthPlea": "已经有 3.5 万多位朋友点亮了星星，就差你这一颗啦⁠~ 一起助力 AI 普惠的梦想！",
    "hubStartPage": "起始页",
    "hubChatSuggestions": "聊天建议",
-@@ -12674,7 +12672,7 @@
+@@ -12674,7 +12670,7 @@
    },
    "phoneStartupTokenTimeout": "启动等待已超时（180 秒内未收到启动标记），请查看日志",
    "phoneStartupPortNotReady": "已收到启动标记，但本机服务端口尚未就绪，请查看日志",
@@ -7683,7 +7637,7 @@ index 3438a0dae..c9c8b677d 100644
    "stateStoragePermission": "没有存储权限，存不进「下载」",
    "stateDiagnosticsStorageFull": "存储空间不足，没能生成诊断包",
    "stateDiagnosticsExportFailed": "没能导出诊断包",
-@@ -14211,7 +14209,7 @@
+@@ -14211,7 +14207,7 @@
        }
      }
    },
@@ -7692,65 +7646,18 @@ index 3438a0dae..c9c8b677d 100644
    "tavernStorybookContents": "目录",
    "tavernStorybookChapter": "第 {n} 章",
    "@tavernStorybookChapter": {
-@@ -15963,57 +15961,6 @@
-   "tavernPackCastUnproven": "确认不了这个角色是从这个包导入的",
-   "tavernPackCastOtherVersion": "关联的角色来自这个包的另一个版本",
-   "tavernPackExportChanged": "导出的来源或选项变了，请重新预览",
--  "tavernScripts": "脚本库",
--  "tavernScriptsEmpty": "还没有全局脚本",
--  "tavernScriptsEmptyMessage": "可以导入酒馆助手导出的脚本 JSON，打开的在整页画布里运行",
--  "tavernScriptsImport": "导入脚本",
--  "tavernScriptsImported": "{count} 个脚本加入了脚本库",
--  "@tavernScriptsImported": {
--    "placeholders": {
--      "count": {
--        "type": "int"
--      }
--    }
--  },
--  "tavernScriptsExportAll": "导出全部",
--  "tavernScriptsOrder": "调整顺序",
--  "tavernScriptsOrderNote": "从上到下依次运行，拖动右边的把手调整。",
--  "tavernScriptCount": "{count} 个",
--  "@tavernScriptCount": {
--    "placeholders": {
--      "count": {
--        "type": "int"
--      }
--    }
--  },
--  "tavernScriptUnnamed": "未命名脚本",
--  "tavernScriptOpenFolder": "打开文件夹",
--  "tavernScriptExport": "导出",
--  "tavernScriptDelete": "删除",
--  "tavernScriptDeleteTitle": "删除「{name}」？",
--  "@tavernScriptDeleteTitle": {
--    "placeholders": {
--      "name": {
--        "type": "String"
--      }
--    }
--  },
--  "tavernScriptDeleteMessage": "它的变量和按钮会一起删除，找不回来。",
--  "tavernChatScripts": "脚本",
--  "tavernChatScriptsNote": "按运行顺序",
--  "tavernScriptSourceGlobal": "全局",
--  "tavernScriptSourcePreset": "预设",
--  "tavernScriptSourceCard": "卡",
--  "tavernChatScriptsSkipped": "{count} 个脚本没有运行",
--  "@tavernChatScriptsSkipped": {
--    "placeholders": {
--      "count": {
--        "type": "int"
--      }
--    }
--  },
+@@ -16012,8 +16008,8 @@
+       }
+     }
+   },
 -  "updateCheck": "检查更新",
 -  "updateAutoCheck": "自动检查更新",
++  "updateCheck": "检查上游更新",
++  "updateAutoCheck": "自动检查上游更新",
    "updateAutoCheckDaily": "每天检查一次",
    "updateTileDownloading": "下载中",
    "updateTileDownloadingPercent": "下载中 {percent}%",
-@@ -16067,13 +16014,13 @@
+@@ -16067,13 +16063,13 @@
      }
    },
    "updateSettingsOpenFailed": "没能打开系统设置",
@@ -7766,7 +7673,7 @@ index 3438a0dae..c9c8b677d 100644
    "updateWrongPackage": "不是 DSH 的安装包",
    "updateWrongPackageMessage": "下载到的文件不对，已删除，请稍后重试。",
    "updateDowngradeBlocked": "不能降级安装",
-@@ -16116,7 +16063,7 @@
+@@ -16116,7 +16112,7 @@
    "updateNewVersionFound": "发现新版本",
    "updateReleaseNotes": "更新内容",
    "updateNoReleaseNotes": "这个版本没有写更新说明。",
@@ -7775,7 +7682,7 @@ index 3438a0dae..c9c8b677d 100644
    "updateNoCompatiblePackage": "没有适合本机的安装包",
    "updateDownloading": "正在下载",
    "updateDownloadSource": "经由 {source}",
-@@ -16134,7 +16081,7 @@
+@@ -16134,7 +16130,7 @@
    "updateConfirmInstallNote": "在系统弹窗里确认安装",
    "updatePackageDownloaded": "安装包已下载",
    "updateReadyToInstall": "校验通过，可以安装了。",
@@ -7784,20 +7691,21 @@ index 3438a0dae..c9c8b677d 100644
    "updateAllowInstallMessage": "在系统设置里打开「安装未知应用」，回来后自动继续。",
    "updateOpenReleasePage": "打开发布页",
    "updateUpdateNow": "立即更新",
-@@ -16177,10 +16124,10 @@
+@@ -16177,10 +16173,10 @@
      }
    },
    "usageStatsTitle": "发送匿名使用统计",
 -  "usageStatsSection": "改进 DSH Go",
+-  "usageStatsFooter": "这个开关只控制 dsh-go 自身的统计：各功能使用次数（含酒馆消息、伙伴小屋、语音通话）、模型回复报告的 token 数、版本、手机品牌和型号、系统版本，不含对话、角色卡、文件和账号；它不控制 Google ML Kit SDK 的统计。",
 +  "usageStatsSection": "改进 DSH Go Plus",
-   "usageStatsFooter": "这个开关只控制 dsh-go 自身的统计：各功能使用次数（含酒馆消息、伙伴小屋、语音通话）、模型回复报告的 token 数、版本、手机品牌和型号、系统版本，不含对话、角色卡、文件和账号；它不控制 Google ML Kit SDK 的统计。",
++  "usageStatsFooter": "这个开关只控制 dsh-go 自身的使用次数、版本、手机品牌和型号、系统版本统计，不含对话、文件和账号；它不控制 Google ML Kit SDK 的统计。",
    "usageNoticeBody": "不含对话和个人信息，可随时关闭",
 -  "usageUpgradeNotice": "新增匿名使用统计，帮助改进 DSH Go。\n不含对话和个人信息",
 +  "usageUpgradeNotice": "新增匿名使用统计，帮助改进 DSH Go Plus。\n不含对话和个人信息",
    "usageV4Welcome": "按日汇总使用和模型用量，不含对话。可随时关闭。",
    "usageV4Notice": "匿名统计按日汇总功能结果、模型用量和异常退出，不含对话。",
    "usageUpgradeLearn": "了解",
-@@ -16892,7 +16839,7 @@
+@@ -16892,7 +16888,7 @@
    "viewTipImageZoom": "看图时双击放大、双指缩放，长按可以保存",
    "viewTipQueuedRecall": "排队中的消息可以撤回到输入框再改",
    "viewTipKeyboard": "接了键盘：Ctrl+Enter 发送，连按两次 Esc 停止",
@@ -7806,7 +7714,7 @@ index 3438a0dae..c9c8b677d 100644
    "viewTipShareSelect": "分享对话时长按再滑动，可以一次选中多条消息",
    "viewTipChartDrag": "回复里的图表可以左右拖动，看每个点的数值",
    "viewTipCopyPath": "改动卡里长按某个文件，可以复制它的路径",
-@@ -17062,7 +17009,7 @@
+@@ -17062,7 +17058,7 @@
        }
      }
    },
@@ -7815,7 +7723,7 @@ index 3438a0dae..c9c8b677d 100644
    "@viewContinueHeader": {
      "placeholders": {
        "value": {
-@@ -17099,7 +17046,7 @@
+@@ -17099,7 +17095,7 @@
    "viewShareNoPermission": "没有存储权限，没能保存",
    "viewShareOpenFailed": "没能打开分享",
    "viewShareLinkFailed": "没能生成链接，稍后再试",
@@ -7824,7 +7732,7 @@ index 3438a0dae..c9c8b677d 100644
    "@viewShareLinkText": {
      "placeholders": {
        "first": {
-@@ -17127,7 +17074,7 @@
+@@ -17127,7 +17123,7 @@
        }
      }
    },
@@ -7833,7 +7741,7 @@ index 3438a0dae..c9c8b677d 100644
    "viewShareWebHint": "任何浏览器都能打开，不用联网",
    "viewShareMarkdownHint": "纯文本，随处可读",
    "viewShareLinkHint": "端到端加密，服务器看不到内容",
-@@ -17867,7 +17814,7 @@
+@@ -17867,7 +17863,7 @@
    "workshopAbout": "简介",
    "workshopNoDescription": "作者没有写简介。",
    "workshopSource": "来源",
@@ -7842,64 +7750,6 @@ index 3438a0dae..c9c8b677d 100644
    "@workshopMinApp": {
      "placeholders": {
        "version": {
-@@ -18306,5 +18253,56 @@
-   "workspaceRecoveryUnavailable": "当前版本尚不支持工作区索引救援，请检查本机引擎状态并更新应用。",
-   "workspaceRecoveryRestartIncomplete": "索引模式已切换，但还无法确认引擎已停止，未重新启动。请等停止完成后再启动。",
-   "workspaceRecoverySaveFailed": "索引模式保存失败，未请求重新启动。请查看本机引擎状态和日志。",
--  "workspaceRecoveryFailed": "操作未完成，请查看本机引擎状态和日志。已切换的模式可在本页确认。"
-+  "workspaceRecoveryFailed": "操作未完成，请查看本机引擎状态和日志。已切换的模式可在本页确认。",
-+  "tavernScripts": "脚本库",
-+  "tavernScriptsEmpty": "还没有全局脚本",
-+  "tavernScriptsEmptyMessage": "可以导入酒馆助手导出的脚本 JSON，打开的在整页画布里运行",
-+  "tavernScriptsImport": "导入脚本",
-+  "tavernScriptsImported": "{count} 个脚本加入了脚本库",
-+  "@tavernScriptsImported": {
-+    "placeholders": {
-+      "count": {
-+        "type": "int"
-+      }
-+    }
-+  },
-+  "tavernScriptsExportAll": "导出全部",
-+  "tavernScriptsOrder": "调整顺序",
-+  "tavernScriptsOrderNote": "从上到下依次运行，拖动右边的把手调整。",
-+  "tavernScriptCount": "{count} 个",
-+  "@tavernScriptCount": {
-+    "placeholders": {
-+      "count": {
-+        "type": "int"
-+      }
-+    }
-+  },
-+  "tavernScriptUnnamed": "未命名脚本",
-+  "tavernScriptOpenFolder": "打开文件夹",
-+  "tavernScriptExport": "导出",
-+  "tavernScriptDelete": "删除",
-+  "tavernScriptDeleteTitle": "删除「{name}」？",
-+  "@tavernScriptDeleteTitle": {
-+    "placeholders": {
-+      "name": {
-+        "type": "String"
-+      }
-+    }
-+  },
-+  "tavernScriptDeleteMessage": "它的变量和按钮会一起删除，找不回来。",
-+  "tavernChatScripts": "脚本",
-+  "tavernChatScriptsNote": "按运行顺序",
-+  "tavernScriptSourceGlobal": "全局",
-+  "tavernScriptSourcePreset": "预设",
-+  "tavernScriptSourceCard": "卡",
-+  "tavernChatScriptsSkipped": "{count} 个脚本没有运行",
-+  "@tavernChatScriptsSkipped": {
-+    "placeholders": {
-+      "count": {
-+        "type": "int"
-+      }
-+    }
-+  },
-+  "updateCheck": "检查更新",
-+  "updateAutoCheck": "自动检查更新"
- }
 diff --git a/app/lib/l10n/gen/app_localizations_en.dart b/app/lib/l10n/gen/app_localizations_en.dart
 index cfaacd2f2..d4fe88b92 100644
 --- a/app/lib/l10n/gen/app_localizations_en.dart
@@ -36731,7 +36581,7 @@ index bf9eeef3d..c47aa7c86 100644
    "iconShortcutUnsupported": "这个桌面不支持添加快捷方式",
    "iconShortcutFailed": "没能添加，稍后再试",
 diff --git a/app/lib/l10n/parts/live_en.arb b/app/lib/l10n/parts/live_en.arb
-index dea8462e1..3faf7a91a 100644
+index dea8462e1..9f493b5ba 100644
 --- a/app/lib/l10n/parts/live_en.arb
 +++ b/app/lib/l10n/parts/live_en.arb
 @@ -21,12 +21,12 @@
@@ -36741,7 +36591,7 @@ index dea8462e1..3faf7a91a 100644
 -  "liveBlockedTitle": "Live activities are off for DSH Go",
 -  "liveBlockedText": "Turn on live activities for DSH Go in system settings (some phones call it “Show on Live Alerts”)",
 +  "liveBlockedTitle": "Live activities are off for DSH Go Plus",
-+  "liveBlockedText": "Turn on live activities for DSH Go Plus in system settings (some phones call it “Show on Live Alerts”)"
++  "liveBlockedText": "Turn on live activities for DSH Go Plus in system settings (some phones call it “Show on Live Alerts”)",
    "liveStop": "Stop",
    "liveStale": "Not updating · open the app",
    "liveIosSubtitle": "While DSH works or waits on you: your pet, progress and time in the Dynamic Island and on the lock screen",
@@ -36751,7 +36601,7 @@ index dea8462e1..3faf7a91a 100644
 +  "liveIosBlockedText": "Turn on Live Activities in Settings → DSH Go Plus"
  }
 diff --git a/app/lib/l10n/parts/live_zh.arb b/app/lib/l10n/parts/live_zh.arb
-index 4bfc9e07a..81ac62fc3 100644
+index 4bfc9e07a..b7c477a77 100644
 --- a/app/lib/l10n/parts/live_zh.arb
 +++ b/app/lib/l10n/parts/live_zh.arb
 @@ -29,11 +29,11 @@
@@ -36759,7 +36609,7 @@ index 4bfc9e07a..81ac62fc3 100644
    "liveUnsupported": "这台手机的系统还不支持实时活动",
    "liveBlockedTitle": "系统没有允许实时活动",
 -  "liveBlockedText": "在系统设置里为 DSH Go 打开「实时活动」（有的手机叫「在流体云中显示」）",
-+  "liveBlockedText": "在系统设置里为 DSH Go Plus 打开「实时活动」（有的手机叫「在流体云中显示」）"
++  "liveBlockedText": "在系统设置里为 DSH Go Plus 打开「实时活动」（有的手机叫「在流体云中显示」）",
    "liveStop": "停止",
    "liveStale": "暂停更新 · 打开 App 查看",
    "liveIosSubtitle": "干活、等你处理时，在灵动岛和锁屏上显示宠物、进度和用时",
@@ -37492,7 +37342,7 @@ index b66065a79..f714edf96 100644
      "placeholders": {
        "skill": {
 diff --git a/app/lib/l10n/parts/star_en.arb b/app/lib/l10n/parts/star_en.arb
-index 8f0705c23..bfa30b4ea 100644
+index 8f0705c23..f3a4b8491 100644
 --- a/app/lib/l10n/parts/star_en.arb
 +++ b/app/lib/l10n/parts/star_en.arb
 @@ -1,5 +1,5 @@
@@ -37518,34 +37368,36 @@ index 8f0705c23..bfa30b4ea 100644
 -  "starSettingsTitle": "Star DSH Go on GitHub",
 -  "starMonthTitle": "DSH Go is one month old⁠~",
 -  "starMonthBody": "In its first month of public beta, DSH Go shipped 20+ releases and loads of new features, and it’s still free and open source. The more Stars, the more people find it — on its one-month birthday, would you give it one?",
-+  "starSettingsTitle": "Star DSH Go Plus on GitHub"
++  "starSettingsTitle": "Star DSH Go Plus on GitHub",
 +  "starMonthTitle": "DSH Go Plus is one month old⁠~",
 +  "starMonthBody": "In its first month of public beta, DSH Go Plus shipped 20+ releases and loads of new features, and it’s still free and open source. The more Stars, the more people find it — on its one-month birthday, would you give it one?",
    "starMonthPlea": "Over 35,000 people have starred it already — yours is the one missing⁠~ Help make AI for everyone!"
  }
 diff --git a/app/lib/l10n/parts/star_zh.arb b/app/lib/l10n/parts/star_zh.arb
-index 8c5b84023..32aa39886 100644
+index 8c5b84023..80b920f14 100644
 --- a/app/lib/l10n/parts/star_zh.arb
 +++ b/app/lib/l10n/parts/star_zh.arb
-@@ -1,5 +1,5 @@
+@@ -1,7 +1,6 @@
  {
 -  "starPromptTitle": "{hours, plural, =0{本鱼已经在 DSH Go 里陪你半个小时啦⁠~} =1{本鱼已经在 DSH Go 里陪你一个小时啦⁠~} other{本鱼已经在 DSH Go 里陪你 {hours} 个小时啦⁠~}}",
 +  "starPromptTitle": "{hours, plural, =0{本鱼已经在 DSH Go Plus 里陪你半个小时啦⁠~} =1{本鱼已经在 DSH Go Plus 里陪你一个小时啦⁠~} other{本鱼已经在 DSH Go Plus 里陪你 {hours} 个小时啦⁠~}}",
    "@starPromptTitle": {
-     "description": "The star prompt's first line. hours is the whole hours of use so far, rounded down; 0 is half an hour (the first ask comes after 30 minutes). The word joiner keeps the ~ on the line of the word before it.",
+-    "description": "The star prompt's first line. hours is the whole hours of use so far, rounded down; 0 is half an hour (the first ask comes after 30 minutes). The word joiner keeps the ~ on the line of the word before it.",
      "placeholders": {
-@@ -33,11 +33,9 @@
+       "hours": {
+         "type": "int"
+@@ -33,11 +32,8 @@
    "starPromptStar": "去 GitHub 点 Star",
    "starPromptDone": "已经点过啦",
    "starPromptLater": "下次再说",
 -  "starSettingsTitle": "给 DSH Go 点个 star",
 -  "starMonthTitle": "DSH Go 满月啦⁠~",
 -  "@starMonthTitle": {
-+  "starSettingsTitle": "给 DSH Go Plus 点个 star"
-+  "starMonthTitle": "DSH Go Plus 满月啦⁠~",
-     "description": "The one-month anniversary ask's title (shown once to everyone, the public beta's first month). The word joiner keeps the ~ with the word before it."
+-    "description": "The one-month anniversary ask's title (shown once to everyone, the public beta's first month). The word joiner keeps the ~ with the word before it."
 -  },
 -  "starMonthBody": "公测一个月，DSH Go 发了 20 多个版本、加了超多新功能，而且一直免费开源。Star 越多，就有越多人能发现它——满月这天，能不能点一颗支持一下？",
++  "starSettingsTitle": "给 DSH Go Plus 点个 star",
++  "starMonthTitle": "DSH Go Plus 满月啦⁠~",
 +  "starMonthBody": "公测一个月，DSH Go Plus 发了 20 多个版本、加了超多新功能，而且一直免费开源。Star 越多，就有越多人能发现它——满月这天，能不能点一颗支持一下？",
    "starMonthPlea": "已经有 3.5 万多位朋友点亮了星星，就差你这一颗啦⁠~ 一起助力 AI 普惠的梦想！"
  }
