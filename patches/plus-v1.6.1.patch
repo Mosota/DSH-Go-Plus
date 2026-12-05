@@ -41856,7 +41856,7 @@ index 000000000..3808464ae
 +  }
 +}
 diff --git a/app/lib/ui/settings/index/settings_pages.dart b/app/lib/ui/settings/index/settings_pages.dart
-index 07cd68d47..ee55af573 100644
+index 07cd68d47..e2dcba614 100644
 --- a/app/lib/ui/settings/index/settings_pages.dart
 +++ b/app/lib/ui/settings/index/settings_pages.dart
 @@ -14,11 +14,13 @@ import '../../features/agent_presets_page.dart';
@@ -41870,7 +41870,7 @@ index 07cd68d47..ee55af573 100644
 +import '../../phone/ball_settings_page.dart';
  import '../../phone/dnd_mode_page.dart';
  import '../../phone/phone_control_screen.dart';
-+import '../../phone/phone_ball_settings_page.dart';
++import '../../phone/ball_settings_page.dart';
 +import '../../phone/phone_extra_page.dart';
  import '../../phone/phone_skills_page.dart';
  import '../../phone/phone_unlock_page.dart';
@@ -41888,7 +41888,7 @@ index 07cd68d47..ee55af573 100644
    SettingsPageId.systemActions => const SystemActionsPage(),
    SettingsPageId.linuxEnvironment => const LinuxEnvironmentPage(),
 diff --git a/app/lib/ui/settings/index/spots.dart b/app/lib/ui/settings/index/spots.dart
-index 245486009..1360422c9 100644
+index 245486009..265f65aeb 100644
 --- a/app/lib/ui/settings/index/spots.dart
 +++ b/app/lib/ui/settings/index/spots.dart
 @@ -72,6 +72,7 @@ enum SettingsPageId {
@@ -41899,20 +41899,7 @@ index 245486009..1360422c9 100644
    phoneSkills,
    phoneUnlocks,
    systemActions,
-@@ -478,6 +479,12 @@ final _pages = <SettingsPageMeta>[
-     parent: SettingsPageId.phone,
-     keywords: (l) => l.searchKwPhoneSkills,
-     condition: SpotCondition.phoneControlOn,
-+    SettingsPageId.phoneBall,
-+    title: (l) => l.phoneDndTitle,
-+    parent: SettingsPageId.phone,
-+    keywords: (l) => l.searchKwDnd,
-+    condition: SpotCondition.phoneControlOn,
-+    links: const ['ball'],
-   ),
-   SettingsPageMeta(
-     SettingsPageId.phoneUnlocks,
-@@ -1027,13 +1034,7 @@ abstract final class Spots {
+@@ -1027,13 +1028,7 @@ abstract final class Spots {
      title: (l) => l.hubInterfaceOpenWeb,
      keywords: (l) => l.searchKwOpenWeb,
    );
@@ -41927,7 +41914,7 @@ index 245486009..1360422c9 100644
      'web-coding-view',
      page: SettingsPageId.interface,
      title: (l) => l.engineGeneralShowCodingView,
-@@ -1332,7 +1333,6 @@ final _rows = <SettingSpot>[
+@@ -1332,7 +1327,6 @@ final _rows = <SettingSpot>[
    Spots.tableTint,
    Spots.webApp,
    Spots.openWeb,
