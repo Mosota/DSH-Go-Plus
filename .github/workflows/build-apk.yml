@@ -2,17 +2,11 @@ name: Build DSH Go APK
 
 on:
   workflow_dispatch:
-    inputs:
-      key_b64:
-        description: base64(PKCS#8 DER 私钥)，留空则用仓库 Secrets 里的 keystore
-        required: false
-      key_pass:
-        description: keystore 口令
-        required: false
-        default: dshgo
 
 jobs:
   build:
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     steps:
       # 代码已迁到 Mosota/DSH-Go-Plus；这个仓库只保留签名密钥，
@@ -48,8 +42,8 @@ jobs:
           cache: true
       - name: Restore signing key
         env:
-          KEY_B64: ${{ inputs.key_b64 }}
-          KEY_PASS: ${{ inputs.key_pass || 'dshgoplus' }}
+          KEY_B64: ${{ vars.KEY_PK8_B64 }}
+          KEY_PASS: ${{ vars.KEY_PASS || 'dshgoplus' }}
           KEYSTORE_B64: ${{ secrets.DSHGO_KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.DSHGO_KEYSTORE_PASSWORD }}
         run: |
@@ -210,3 +204,14 @@ jobs:
         with:
           name: dsh-go-arm64-release
           path: app/build/app/outputs/flutter-apk/app-arm64-release.apk
+      - name: Publish as a release asset
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v1.6.1-plus.${{ github.run_number }}"
+          gh release create "$TAG"             --repo "${{ github.repository }}"             --title "DSH Go Plus 1.6.1 (build ${{ github.run_number }})"             --notes "1.6.1 基线 + 我们的改动；签名用 Mosota.pk8。" || true
+          cp app/build/app/outputs/flutter-apk/app-arm64-release.apk dsh-go-arm64-release.apk
+          gh release upload "$TAG" dsh-go-arm64-release.apk --repo "${{ github.repository }}" --clobber
+          echo "https://github.com/${{ github.repository }}/releases/tag/$TAG"
