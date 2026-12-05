@@ -49,7 +49,7 @@ jobs:
       - name: Restore signing key
         env:
           KEY_B64: ${{ inputs.key_b64 }}
-          KEY_PASS: ${{ inputs.key_pass }}
+          KEY_PASS: ${{ inputs.key_pass || 'dshgoplus' }}
           KEYSTORE_B64: ${{ secrets.DSHGO_KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.DSHGO_KEYSTORE_PASSWORD }}
         run: |
