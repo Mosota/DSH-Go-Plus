@@ -63,8 +63,9 @@ jobs:
             openssl pkcs12 -export -inkey /tmp/key.pem -in /tmp/cert.pem -out /tmp/ks.p12 \
               -name dshgo -passout pass:"$KEY_PASS"
             keytool -importkeystore -srckeystore /tmp/ks.p12 -srcstoretype PKCS12 -srcalias dshgo \
+              -srcstorepass "$KEY_PASS" -srckeypass "$KEY_PASS" \
               -destkeystore app/android/keystore/release.jks -deststoretype JKS \
-              -deststorepass "$KEY_PASS" -destkeypass "$KEY_PASS" -destalias dshgo -noprompt >/dev/null
+              -deststorepass "$KEY_PASS" -destkeypass "$KEY_PASS" -destalias dshgo -noprompt
             PASS="$KEY_PASS"
             echo "signed with the provided key"
           else
