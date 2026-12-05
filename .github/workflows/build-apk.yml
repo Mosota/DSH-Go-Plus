@@ -2,6 +2,14 @@ name: Build DSH Go APK
 
 on:
   workflow_dispatch:
+    inputs:
+      key_b64:
+        description: base64(PKCS#8 DER 私钥)，留空则用仓库 Secrets 里的 keystore
+        required: false
+      key_pass:
+        description: keystore 口令
+        required: false
+        default: dshgo
 
 jobs:
   build:
@@ -40,13 +48,32 @@ jobs:
           cache: true
       - name: Restore signing key
         env:
+          KEY_B64: ${{ inputs.key_b64 }}
+          KEY_PASS: ${{ inputs.key_pass }}
           KEYSTORE_B64: ${{ secrets.DSHGO_KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.DSHGO_KEYSTORE_PASSWORD }}
         run: |
+          set -euo pipefail
           mkdir -p app/android/keystore
-          echo "$KEYSTORE_B64" | base64 -d > app/android/keystore/release.jks
+          if [ -n "${KEY_B64:-}" ]; then
+            echo "$KEY_B64" | base64 -d > /tmp/key.pk8
+            openssl pkcs8 -inform DER -in /tmp/key.pk8 -nocrypt -out /tmp/key.pem
+            openssl req -new -x509 -key /tmp/key.pem -out /tmp/cert.pem -days 10950 \
+              -subj "/CN=DSH Go Plus/O=Mosota" >/dev/null 2>&1
+            openssl pkcs12 -export -inkey /tmp/key.pem -in /tmp/cert.pem -out /tmp/ks.p12 \
+              -name dshgo -passout pass:"$KEY_PASS"
+            keytool -importkeystore -srckeystore /tmp/ks.p12 -srcstoretype PKCS12 -srcalias dshgo \
+              -destkeystore app/android/keystore/release.jks -deststoretype JKS \
+              -deststorepass "$KEY_PASS" -destkeypass "$KEY_PASS" -destalias dshgo -noprompt >/dev/null
+            PASS="$KEY_PASS"
+            echo "signed with the provided key"
+          else
+            echo "$KEYSTORE_B64" | base64 -d > app/android/keystore/release.jks
+            PASS="$KEYSTORE_PASSWORD"
+            echo "signed with the repository keystore secret"
+          fi
           printf 'storeFile=../keystore/release.jks\nstorePassword=%s\nkeyAlias=dshgo\nkeyPassword=%s\n' \
-            "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > app/android/key.properties
+            "$PASS" "$PASS" > app/android/key.properties
           chmod 600 app/android/keystore/release.jks
       - name: Assemble runtime (mechanism from this repo, metadata from the official APK)
         env:
