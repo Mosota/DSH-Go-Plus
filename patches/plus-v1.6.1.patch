@@ -4526,10 +4526,10 @@ index 000000000..adb23bd3b
 +}
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/BackupManager.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/BackupManager.kt
 new file mode 100644
-index 000000000..3306e3b3f
+index 000000000..65d2bbb05
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/BackupManager.kt
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,241 @@
 +package io.github.ccch1mneyyy.dsh_app.runtime
 +
 +import android.content.Context
@@ -4680,31 +4680,53 @@ index 000000000..3306e3b3f
 +        }
 +    }
 +
++    /**
++     * 不进备份的顶层目录：`cache` 是可重建的下载缓存（视觉工具的 python 环境等，
++     * 几百 MB 且含指向 rootfs 外的符号链接），备份它只会拖慢并失败。
++     */
++    private val SKIP_DIRS = setOf("cache")
++
++    /** 符号链接不进 zip：ZipOutputStream 存不了链接，指向不存在的目标时
++     *  FileInputStream 直接抛 FileNotFoundException，整份备份就废了。 */
++    private fun isLink(f: File): Boolean = runCatching {
++        java.nio.file.Files.isSymbolicLink(f.toPath())
++    }.getOrDefault(false)
++
 +    /** 只把敏感文件收进内层 zip（路径保持相对 /root/.dsh）。 */
 +    private fun collectSecrets(zip: ZipOutputStream, dir: File, prefix: String) {
 +        dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
++            if (isLink(f)) return@forEach
 +            val entryName = prefix + f.name
 +            if (f.isDirectory) {
 +                collectSecrets(zip, f, "$entryName/")
 +            } else if (isSecret(f.name)) {
-+                zip.putNextEntry(ZipEntry(entryName))
-+                FileInputStream(f).use { it.copyTo(zip) }
-+                zip.closeEntry()
++                runCatching {
++                    zip.putNextEntry(ZipEntry(entryName))
++                    FileInputStream(f).use { it.copyTo(zip) }
++                    zip.closeEntry()
++                }
 +            }
 +        }
 +    }
 +
 +    private fun zipDir(zip: ZipOutputStream, dir: File, prefix: String) {
 +        dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
++            if (isLink(f)) return@forEach
++            if (prefix.isEmpty() && f.name in SKIP_DIRS) return@forEach
 +            val entryName = prefix + f.name
 +            if (f.isDirectory) {
-+                zip.putNextEntry(ZipEntry("$entryName/"))
-+                zip.closeEntry()
++                runCatching {
++                    zip.putNextEntry(ZipEntry("$entryName/"))
++                    zip.closeEntry()
++                }
 +                zipDir(zip, f, "$entryName/")
 +            } else if (!isSecret(f.name)) {
-+                zip.putNextEntry(ZipEntry(entryName))
-+                FileInputStream(f).use { it.copyTo(zip) }
-+                zip.closeEntry()
++                // 单个文件读不了（权限、坏链接、正在写）不该让整份备份失败。
++                runCatching {
++                    zip.putNextEntry(ZipEntry(entryName))
++                    FileInputStream(f).use { it.copyTo(zip) }
++                    zip.closeEntry()
++                }
 +            }
 +        }
 +    }
@@ -38771,6 +38793,56 @@ index 88d36ea3f..a52af8063 100644
    } else {
      close();
    }
+diff --git a/app/lib/ui/chat/dock/dock_stack.dart b/app/lib/ui/chat/dock/dock_stack.dart
+index 633b5934f..2370b31ee 100644
+--- a/app/lib/ui/chat/dock/dock_stack.dart
++++ b/app/lib/ui/chat/dock/dock_stack.dart
+@@ -244,7 +244,10 @@ class _FoldButton extends StatelessWidget {
+         tier: GlassTier.chrome,
+         stadium: true,
+         // One backdrop sample with the deck's bars.
+-        grouped: true,
++        // 不用 grouped：BackdropGroup 的共享采样在 DockStack 的矩形裁剪里会按
++        // 卡片外接矩形生效，胶囊上下沿会露出一块矩形模糊（"莫名的阴影"）。
++        // 单独采样时模糊被自己的 ClipRRect 裁在形状内。
++        grouped: false,
+         onTap: onTap,
+         child: SizedBox.square(
+           dimension: DockStackMetrics.foldSize,
+diff --git a/app/lib/ui/chat/dock/goal_bar.dart b/app/lib/ui/chat/dock/goal_bar.dart
+index 579647474..d63a16743 100644
+--- a/app/lib/ui/chat/dock/goal_bar.dart
++++ b/app/lib/ui/chat/dock/goal_bar.dart
+@@ -37,7 +37,10 @@ class GoalBar extends StatelessWidget {
+       child: GlassSurface(
+         tier: GlassTier.chrome,
+         borderRadius: DockMetrics.shape,
+-        grouped: true,
++        // 不用 grouped：BackdropGroup 的共享采样在 DockStack 的矩形裁剪里会按
++        // 卡片外接矩形生效，胶囊上下沿会露出一块矩形模糊（"莫名的阴影"）。
++        // 单独采样时模糊被自己的 ClipRRect 裁在形状内。
++        grouped: false,
+         onTap: onTap,
+         child: DockRow(
+           leading: DockGlyph.icon(look.icon, color: look.iconColor),
+diff --git a/app/lib/ui/chat/dock/todo_bar.dart b/app/lib/ui/chat/dock/todo_bar.dart
+index b7022b06c..2a898e815 100644
+--- a/app/lib/ui/chat/dock/todo_bar.dart
++++ b/app/lib/ui/chat/dock/todo_bar.dart
+@@ -135,8 +135,11 @@ class _TodoBarState extends State<TodoBar> {
+     return GlassSurface(
+       tier: GlassTier.chrome,
+       borderRadius: DockMetrics.shape,
+-      grouped: true,
+-      child: Material(
++        // 不用 grouped：BackdropGroup 的共享采样在 DockStack 的矩形裁剪里会按
++        // 卡片外接矩形生效，胶囊上下沿会露出一块矩形模糊（"莫名的阴影"）。
++        // 单独采样时模糊被自己的 ClipRRect 裁在形状内。
++        grouped: false,
++        child: Material(
+         type: MaterialType.transparency,
+         child: Column(
+           mainAxisSize: MainAxisSize.min,
 diff --git a/app/lib/ui/chat/model_sheet.dart b/app/lib/ui/chat/model_sheet.dart
 index c5c800d07..97661b1cc 100644
 --- a/app/lib/ui/chat/model_sheet.dart
@@ -38837,7 +38909,7 @@ index 9467c215a..df3a25763 100644
    }
  
 diff --git a/app/lib/ui/chat/widgets/activity_strip.dart b/app/lib/ui/chat/widgets/activity_strip.dart
-index 026e6aaca..46e24ff66 100644
+index 026e6aaca..742a79870 100644
 --- a/app/lib/ui/chat/widgets/activity_strip.dart
 +++ b/app/lib/ui/chat/widgets/activity_strip.dart
 @@ -1,6 +1,6 @@
@@ -38899,7 +38971,19 @@ index 026e6aaca..46e24ff66 100644
    final bool whale;
  
    /// 长按后统计显示多久。
-@@ -230,8 +231,7 @@ class _ActivityStripState extends State<ActivityStrip> {
+@@ -220,7 +221,10 @@ class _ActivityStripState extends State<ActivityStrip> {
+         tier: GlassTier.chrome,
+         stadium: true,
+         // One backdrop sample with the deck's other bars (chat page).
+-        grouped: true,
++        // 不用 grouped：BackdropGroup 的共享采样在 DockStack 的矩形裁剪里会按
++        // 卡片外接矩形生效，胶囊上下沿会露出一块矩形模糊（"莫名的阴影"）。
++        // 单独采样时模糊被自己的 ClipRRect 裁在形状内。
++        grouped: false,
+         onTap: widget.onTap,
+         onLongPress: _showStats,
+         child: ConstrainedBox(
+@@ -230,8 +234,7 @@ class _ActivityStripState extends State<ActivityStrip> {
              duration: AppMotion.of(context, AppMotion.standard),
              curve: AppMotion.std,
              builder: (context, t, _) => Padding(
@@ -38909,7 +38993,7 @@ index 026e6aaca..46e24ff66 100644
                padding: EdgeInsets.fromLTRB(14 - 5 * t, 6, 14, 6),
                child: Row(
                  children: [
-@@ -245,9 +245,9 @@ class _ActivityStripState extends State<ActivityStrip> {
+@@ -245,9 +248,9 @@ class _ActivityStripState extends State<ActivityStrip> {
                            child: Row(
                              mainAxisSize: MainAxisSize.min,
                              children: [
@@ -38921,7 +39005,7 @@ index 026e6aaca..46e24ff66 100644
                                ),
                                const SizedBox(width: 6),
                              ],
-@@ -312,9 +312,8 @@ class _Line extends StatelessWidget {
+@@ -312,9 +315,8 @@ class _Line extends StatelessWidget {
      final dsh = DshColors.of(context);
      final a = activity;
  
@@ -38933,7 +39017,7 @@ index 026e6aaca..46e24ff66 100644
      final secondary = colors.onSurfaceVariant;
      final body = theme.textTheme.bodySmall?.copyWith(height: 1.3);
      final spans = <TextSpan>[
-@@ -331,13 +330,6 @@ class _Line extends StatelessWidget {
+@@ -331,13 +333,6 @@ class _Line extends StatelessWidget {
                  ? AppType.mono(size: 12, color: secondary, height: 1.3)
                  : body?.copyWith(color: secondary),
            ),
@@ -39364,10 +39448,10 @@ index 000000000..d2bb5262d
 +}
 diff --git a/app/lib/ui/chat/widgets/ring_glyph.dart b/app/lib/ui/chat/widgets/ring_glyph.dart
 new file mode 100644
-index 000000000..6d6787649
+index 000000000..9fe39a65f
 --- /dev/null
 +++ b/app/lib/ui/chat/widgets/ring_glyph.dart
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,129 @@
 +import 'dart:math' as math;
 +
 +import 'package:flutter/material.dart';
@@ -39400,13 +39484,23 @@ index 000000000..6d6787649
 +  @override
 +  void initState() {
 +    super.initState();
++    _seed();
 +    if (widget.animated) _spin.repeat();
++  }
++
++  /// 用挂钟把相位对齐到全局时间轴：控件被重建（换行、状态切换、列表复用）时
++  /// 不会从 0 重新开始，看过去没有"跳回去"的一下。
++  void _seed() {
++    final us = widget.period.inMicroseconds;
++    if (us <= 0) return;
++    _spin.value = (DateTime.now().microsecondsSinceEpoch % us) / us;
 +  }
 +
 +  @override
 +  void didUpdateWidget(RingGlyph old) {
 +    super.didUpdateWidget(old);
 +    if (widget.animated && !_spin.isAnimating) {
++      _seed();
 +      _spin.repeat();
 +    } else if (!widget.animated && _spin.isAnimating) {
 +      _spin.stop();
@@ -39450,24 +39544,38 @@ index 000000000..6d6787649
 +    final innerR = outerR * 0.52;
 +    final t = turns ?? 0;
 +
-+    void ring(double radius, double startTurns, double sweepFraction, double alpha, double width) {
++    // 两个**闭合**的同心圆；转动靠叠在上面的一小段高光弧体现：
++    // 外环顺时针、内环逆时针，每周期都走整数圈，首尾帧完全重合（不会顿一下）。
++    void circle(double radius, double alpha, double width) {
++      canvas.drawCircle(
++        c,
++        radius,
++        Paint()
++          ..style = PaintingStyle.stroke
++          ..strokeWidth = width
++          ..color = color.withValues(alpha: alpha),
++      );
++    }
++
++    void highlight(double radius, double startTurns, double width) {
 +      final rect = Rect.fromCircle(center: c, radius: radius);
 +      canvas.drawArc(
 +        rect,
 +        startTurns * 2 * math.pi - math.pi / 2,
-+        2 * math.pi * sweepFraction,
++        2 * math.pi * 0.22,
 +        false,
 +        Paint()
 +          ..style = PaintingStyle.stroke
 +          ..strokeWidth = width
 +          ..strokeCap = StrokeCap.round
-+          ..color = color.withValues(alpha: alpha),
++          ..color = color,
 +      );
 +    }
 +
-+    // 同心双环，方向相反：外环顺时针、内环逆时针，各留一段缺口，转动才看得出来。
-+    ring(outerR, t, 0.78, 0.95, stroke);
-+    ring(innerR, -t * 1.35, 0.66, 0.55, stroke * 0.9);
++    circle(outerR, 0.45, stroke);
++    circle(innerR, 0.35, stroke * 0.9);
++    highlight(outerR, t, stroke);
++    highlight(innerR, -t, stroke * 0.9);
 +  }
 +
 +  @override
@@ -42008,6 +42116,45 @@ index 276fadfbe..ee5c9fe82 100644
                  ),
                ),
                Positioned(
+diff --git a/app/lib/ui/speech/call/call_parts.dart b/app/lib/ui/speech/call/call_parts.dart
+index 95d026188..cdf9408be 100644
+--- a/app/lib/ui/speech/call/call_parts.dart
++++ b/app/lib/ui/speech/call/call_parts.dart
+@@ -210,13 +210,28 @@ class CallStatus extends StatelessWidget {
+           child: child,
+         ),
+       ),
+-      child: Row(
++      // 长文案（例如"通话要能识别录音…"）以前是一整行：父级给的宽度不受限，
++      // 文字比屏幕宽就被左右两边一起切掉。限制宽度并允许换行。
++      child: ConstrainedBox(
+         key: ValueKey('$text$dots'),
+-        mainAxisSize: MainAxisSize.min,
+-        children: [
+-          Text(text, style: style),
+-          if (dots) _Dots(color: style?.color ?? CallInk.of(context).dim),
+-        ],
++        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width - 48),
++        child: Row(
++          mainAxisSize: MainAxisSize.min,
++          mainAxisAlignment: MainAxisAlignment.center,
++          children: [
++            Flexible(
++              child: Text(
++                text,
++                style: style,
++                textAlign: TextAlign.center,
++                softWrap: true,
++                maxLines: 4,
++                overflow: TextOverflow.ellipsis,
++              ),
++            ),
++            if (dots) _Dots(color: style?.color ?? CallInk.of(context).dim),
++          ],
++        ),
+       ),
+     );
+   }
 diff --git a/app/lib/ui/theme/page_transitions.dart b/app/lib/ui/theme/page_transitions.dart
 index 7fee925e0..91b10ef2b 100644
 --- a/app/lib/ui/theme/page_transitions.dart
