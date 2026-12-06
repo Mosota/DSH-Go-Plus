@@ -38873,6 +38873,18 @@ index c5c800d07..97661b1cc 100644
    _ => fallback ?? id,
  };
  
+diff --git a/app/lib/ui/chat/new_chat_options.dart b/app/lib/ui/chat/new_chat_options.dart
+index 19ab0122d..97e3f616b 100644
+--- a/app/lib/ui/chat/new_chat_options.dart
++++ b/app/lib/ui/chat/new_chat_options.dart
+@@ -292,7 +292,6 @@ class _ChoiceSheet extends StatelessWidget {
+                       icon: row.icon,
+                       title: row.title,
+                       subtitle: row.subtitle,
+-                      subtitleMaxLines: 2,
+                       meta: row.meta,
+                       trailing: row.value == selected
+                           ? Icon(AppIcons.selected, size: 20, color: scheme.primary)
 diff --git a/app/lib/ui/chat/render/code_block.dart b/app/lib/ui/chat/render/code_block.dart
 index 7fe1a79f2..7dd0082cd 100644
 --- a/app/lib/ui/chat/render/code_block.dart
@@ -38909,7 +38921,7 @@ index 9467c215a..df3a25763 100644
    }
  
 diff --git a/app/lib/ui/chat/widgets/activity_strip.dart b/app/lib/ui/chat/widgets/activity_strip.dart
-index 026e6aaca..742a79870 100644
+index 026e6aaca..83a7ab113 100644
 --- a/app/lib/ui/chat/widgets/activity_strip.dart
 +++ b/app/lib/ui/chat/widgets/activity_strip.dart
 @@ -1,6 +1,6 @@
@@ -38947,7 +38959,17 @@ index 026e6aaca..742a79870 100644
          }
          _drive(shown != null);
          final strip = _last;
-@@ -160,20 +161,20 @@ class ActivityStrip extends StatefulWidget {
+@@ -132,7 +133,8 @@ class _ActivityStripSlotState extends ConsumerState<ActivityStripSlot> with Sing
+                   tokensPerSecond: () => pulse.tokensPerSecond,
+                   onTap: shown == null ? null : widget.onTap,
+                   todoProgress: widget.todoProgress,
+-                  whale: occupied != PerchKind.strip,
++                  // 图形是状态指示，宠物站在胶囊上时也要看得见。
++                  whale: true,
+                 ),
+               ),
+             ),
+@@ -160,20 +162,20 @@ class ActivityStrip extends StatefulWidget {
  
    final RunActivity activity;
  
@@ -38971,7 +38993,7 @@ index 026e6aaca..742a79870 100644
    final bool whale;
  
    /// 长按后统计显示多久。
-@@ -220,7 +221,10 @@ class _ActivityStripState extends State<ActivityStrip> {
+@@ -220,7 +222,10 @@ class _ActivityStripState extends State<ActivityStrip> {
          tier: GlassTier.chrome,
          stadium: true,
          // One backdrop sample with the deck's other bars (chat page).
@@ -38983,7 +39005,7 @@ index 026e6aaca..742a79870 100644
          onTap: widget.onTap,
          onLongPress: _showStats,
          child: ConstrainedBox(
-@@ -230,8 +234,7 @@ class _ActivityStripState extends State<ActivityStrip> {
+@@ -230,8 +235,7 @@ class _ActivityStripState extends State<ActivityStrip> {
              duration: AppMotion.of(context, AppMotion.standard),
              curve: AppMotion.std,
              builder: (context, t, _) => Padding(
@@ -38993,7 +39015,7 @@ index 026e6aaca..742a79870 100644
                padding: EdgeInsets.fromLTRB(14 - 5 * t, 6, 14, 6),
                child: Row(
                  children: [
-@@ -245,9 +248,9 @@ class _ActivityStripState extends State<ActivityStrip> {
+@@ -245,9 +249,9 @@ class _ActivityStripState extends State<ActivityStrip> {
                            child: Row(
                              mainAxisSize: MainAxisSize.min,
                              children: [
@@ -39005,7 +39027,7 @@ index 026e6aaca..742a79870 100644
                                ),
                                const SizedBox(width: 6),
                              ],
-@@ -312,9 +315,8 @@ class _Line extends StatelessWidget {
+@@ -312,9 +316,8 @@ class _Line extends StatelessWidget {
      final dsh = DshColors.of(context);
      final a = activity;
  
@@ -39017,7 +39039,7 @@ index 026e6aaca..742a79870 100644
      final secondary = colors.onSurfaceVariant;
      final body = theme.textTheme.bodySmall?.copyWith(height: 1.3);
      final spans = <TextSpan>[
-@@ -331,13 +333,6 @@ class _Line extends StatelessWidget {
+@@ -331,13 +334,6 @@ class _Line extends StatelessWidget {
                  ? AppType.mono(size: 12, color: secondary, height: 1.3)
                  : body?.copyWith(color: secondary),
            ),
@@ -39392,6 +39414,132 @@ index 000000000..88234c2df
 +    );
 +  }
 +}
+diff --git a/app/lib/ui/chat/widgets/prism_glyph.dart b/app/lib/ui/chat/widgets/prism_glyph.dart
+new file mode 100644
+index 000000000..1b66ce5cc
+--- /dev/null
++++ b/app/lib/ui/chat/widgets/prism_glyph.dart
+@@ -0,0 +1,120 @@
++import 'dart:math' as math;
++
++import 'package:flutter/material.dart';
++
++/// 「思考中」的图形：一个慢慢自转的六边形轮廓，中心一颗静止的圆点。
++///
++/// 和现有的几个图形都不重样：不是同心圆（底部胶囊的 [RingGlyph]）、
++/// 不是交叉轨道的原子（[ThinkGlyph]）、也不是点阵光球。
++///
++/// 自转每个周期正好一整圈，首尾帧完全重合，不会出现「转一圈顿一下」；
++/// 相位用挂钟播种，控件被重建时也不会跳回起点。
++class PrismGlyph extends StatefulWidget {
++  const PrismGlyph({
++    super.key,
++    required this.color,
++    this.size = 18,
++    this.animated = true,
++    this.period = const Duration(milliseconds: 3600),
++  });
++
++  final Color color;
++  final double size;
++  final bool animated;
++  final Duration period;
++
++  @override
++  State<PrismGlyph> createState() => _PrismGlyphState();
++}
++
++class _PrismGlyphState extends State<PrismGlyph> with SingleTickerProviderStateMixin {
++  late final AnimationController _spin = AnimationController(vsync: this, duration: widget.period);
++
++  @override
++  void initState() {
++    super.initState();
++    _seed();
++    if (widget.animated) _spin.repeat();
++  }
++
++  void _seed() {
++    final us = widget.period.inMicroseconds;
++    if (us <= 0) return;
++    _spin.value = (DateTime.now().microsecondsSinceEpoch % us) / us;
++  }
++
++  @override
++  void didUpdateWidget(PrismGlyph old) {
++    super.didUpdateWidget(old);
++    if (widget.animated && !_spin.isAnimating) {
++      _seed();
++      _spin.repeat();
++    } else if (!widget.animated && _spin.isAnimating) {
++      _spin.stop();
++      _spin.value = 0;
++    }
++  }
++
++  @override
++  void dispose() {
++    _spin.dispose();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) => RepaintBoundary(
++    child: SizedBox.square(
++      dimension: widget.size,
++      child: widget.animated
++          ? AnimatedBuilder(
++              animation: _spin,
++              builder: (_, _) => CustomPaint(
++                painter: _PrismPainter(color: widget.color, turns: _spin.value),
++              ),
++            )
++          : CustomPaint(painter: _PrismPainter(color: widget.color)),
++    ),
++  );
++}
++
++class _PrismPainter extends CustomPainter {
++  const _PrismPainter({required this.color, this.turns});
++
++  final Color color;
++  final double? turns;
++
++  @override
++  void paint(Canvas canvas, Size size) {
++    final c = size.center(Offset.zero);
++    final stroke = math.max(1.2, size.shortestSide * 0.09);
++    final r = size.shortestSide / 2 - stroke / 2;
++    final turn = turns ?? 0;
++
++    // 六边形轮廓：一个周期正好一圈，首尾相接。
++    final path = Path();
++    for (var i = 0; i < 6; i++) {
++      final a = turn * 2 * math.pi + i * (math.pi / 3) - math.pi / 2;
++      final p = Offset(c.dx + math.cos(a) * r, c.dy + math.sin(a) * r);
++      if (i == 0) {
++        path.moveTo(p.dx, p.dy);
++      } else {
++        path.lineTo(p.dx, p.dy);
++      }
++    }
++    path.close();
++    canvas.drawPath(
++      path,
++      Paint()
++        ..style = PaintingStyle.stroke
++        ..strokeWidth = stroke
++        ..strokeJoin = StrokeJoin.round
++        ..color = color.withValues(alpha: 0.9),
++    );
++
++    // 中心一颗静止的圆点。
++    canvas.drawCircle(c, math.max(1.2, size.shortestSide * 0.11), Paint()..color = color);
++  }
++
++  @override
++  bool shouldRepaint(_PrismPainter old) => old.color != color || old.turns != turns;
++}
 diff --git a/app/lib/ui/chat/widgets/quiet_dots.dart b/app/lib/ui/chat/widgets/quiet_dots.dart
 new file mode 100644
 index 000000000..d2bb5262d
@@ -39692,6 +39840,35 @@ index 000000000..ba957c35f
 +  @override
 +  bool shouldRepaint(_SparkPainter old) => old.color != color || old.turns != turns;
 +}
+diff --git a/app/lib/ui/chat/widgets/thinking_pill.dart b/app/lib/ui/chat/widgets/thinking_pill.dart
+index 21eb4dd52..f92fc6a7d 100644
+--- a/app/lib/ui/chat/widgets/thinking_pill.dart
++++ b/app/lib/ui/chat/widgets/thinking_pill.dart
+@@ -17,8 +17,8 @@ import '../../common/expand_reveal.dart';
+ import '../../common/pressable.dart';
+ import '../../common/smooth_size.dart';
+ import '../../common/think_glyph.dart';
++import 'prism_glyph.dart';
+ import '../../engine_settings/engine_settings_page.dart' show openSettingsPage;
+-import '../../fx/orbs/thinking_orb.dart';
+ import '../../theme/app_icons.dart';
+ import '../../theme/theme.dart';
+ import '../render/markdown_body.dart';
+@@ -147,11 +147,9 @@ class _ThinkingPillState extends State<ThinkingPill> {
+               shape: Squircle.border(StreamRow.lead * 0.32),
+             ),
+             child: Center(
+-              // 思考中是一颗慢慢变形的点阵小光球(Libraries.dev 思考光球),想完换回静止的图形
+-              // (和标签一样直接换,不叠着淡入淡出)。
+-              child: active
+-                  ? ThinkingOrb(state: OrbState.breathing, size: OrbSize.px20, displaySize: 18, ink: OrbInk.tint(brand))
+-                  : ThinkGlyph(size: 15, color: brand),
++              // 思考中是一个慢慢自转的六边形 + 中心圆点(和同心圆、原子、点阵都不重样),
++              // 想完换回静止的图形(和标签一样直接换,不叠着淡入淡出)。
++              child: active ? PrismGlyph(color: brand, size: 18) : ThinkGlyph(size: 15, color: brand),
+             ),
+           ),
+         ),
 diff --git a/app/lib/ui/chat/widgets/tool_row.dart b/app/lib/ui/chat/widgets/tool_row.dart
 index f11aa267b..007049ebf 100644
 --- a/app/lib/ui/chat/widgets/tool_row.dart
@@ -42117,10 +42294,10 @@ index 276fadfbe..ee5c9fe82 100644
                ),
                Positioned(
 diff --git a/app/lib/ui/speech/call/call_parts.dart b/app/lib/ui/speech/call/call_parts.dart
-index 95d026188..cdf9408be 100644
+index 95d026188..e379d91eb 100644
 --- a/app/lib/ui/speech/call/call_parts.dart
 +++ b/app/lib/ui/speech/call/call_parts.dart
-@@ -210,13 +210,28 @@ class CallStatus extends StatelessWidget {
+@@ -210,13 +210,26 @@ class CallStatus extends StatelessWidget {
            child: child,
          ),
        ),
@@ -42145,8 +42322,6 @@ index 95d026188..cdf9408be 100644
 +                style: style,
 +                textAlign: TextAlign.center,
 +                softWrap: true,
-+                maxLines: 4,
-+                overflow: TextOverflow.ellipsis,
 +              ),
 +            ),
 +            if (dots) _Dots(color: style?.color ?? CallInk.of(context).dim),
