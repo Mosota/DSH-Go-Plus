@@ -16,15 +16,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ccch1mneyyy/dsh-Go
-          ref: v1.6.1
-      - name: Apply our delta on top of v1.6.1
+          ref: v1.7.0
+      - name: Apply our delta on top of v1.7.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           curl -sSL --retry 5 --retry-all-errors -m 120 \
             -H "Authorization: Bearer $GH_TOKEN" \
-            https://raw.githubusercontent.com/Mosota/DSH-Go-Plus/main/patches/plus-v1.6.1.patch \
+            https://raw.githubusercontent.com/Mosota/DSH-Go-Plus/main/patches/plus-v1.7.0.patch \
             -o /tmp/plus.patch
           test $(stat -c%s /tmp/plus.patch) -gt 500000 || { echo "patch is too small, likely an error page"; head -c 300 /tmp/plus.patch; exit 1; }
           git apply --3way /tmp/plus.patch
@@ -79,8 +79,8 @@ jobs:
           set -euo pipefail
           # gh downloader: it follows the asset redirects itself and fails loudly instead of
           # saving an error body as if it were the APK.
-          gh release download v1.6.1 --repo ccch1mneyyy/dsh-Go \
-            --pattern 'dsh-go-1.6.1-arm64.apk' --output /tmp/upstream.apk --clobber
+          gh release download v1.7.0 --repo ccch1mneyyy/dsh-Go \
+            --pattern 'dsh-go-1.7.0-arm64.apk' --output /tmp/upstream.apk --clobber
           ls -la /tmp/upstream.apk
           test $(stat -c%s /tmp/upstream.apk) -gt 100000000 || { echo "upstream APK is not the real one"; head -c 300 /tmp/upstream.apk; exit 1; }
           RT=runtime/out/arm64-v8a
@@ -178,6 +178,10 @@ jobs:
           ls -la app/assets/dshgo/direct/
       - name: Flutter pub get
         run: cd app && flutter pub get
+      # 重新生成 l10n：合并后的 ARB 与 gen/*.dart 都由 parts 生成，
+      # 跟新版后必须重跑，否则上游新增的文案键在 gen 里不存在（编译报 Undefined name）。
+      - name: Regenerate l10n
+        run: cd app && python3 tool/l10n_merge.py
       # 先只做静态分析：Dart 的编译错误在 1–2 分钟内一次列全，
       # 不必等 10 分钟的 Gradle 打包才发现第一条错误。
       - name: Analyze Dart (fail fast, full error list)
@@ -197,11 +201,11 @@ jobs:
           cd app
           # The in-app update checker reads the pubspec version, the store reads the flags
           # below: keep them equal or a build offers itself as an update.
-          sed -i "s/^version: .*/version: 1.6.1+106010001/" pubspec.yaml
+          sed -i "s/^version: .*/version: 1.7.0+107000001/" pubspec.yaml
           grep -n "^version:" pubspec.yaml
           flutter build apk --release --flavor arm64 --target-platform android-arm64 \
-            --build-name 1.6.1 --build-number 106010001 \
-            --dart-define=DSH_APP_VERSION=1.6.1+106010001
+            --build-name 1.7.0 --build-number 107000001 \
+            --dart-define=DSH_APP_VERSION=1.7.0+107000001
       - uses: actions/upload-artifact@v4
         with:
           name: dsh-go-arm64-release
@@ -212,8 +216,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v1.6.1-plus.${{ github.run_number }}"
-          gh release create "$TAG"             --repo "${{ github.repository }}"             --title "DSH Go Plus 1.6.1 (build ${{ github.run_number }})"             --notes "1.6.1 基线 + 我们的改动；签名用 Mosota.pk8。" || true
+          TAG="v1.7.0-plus.${{ github.run_number }}"
+          gh release create "$TAG"             --repo "${{ github.repository }}"             --title "DSH Go Plus 1.7.0 (build ${{ github.run_number }})"             --notes "1.7.0 基线 + 我们的改动；签名用 Mosota.pk8。" || true
           cp app/build/app/outputs/flutter-apk/app-arm64-release.apk dsh-go-arm64-release.apk
           gh release upload "$TAG" dsh-go-arm64-release.apk --repo "${{ github.repository }}" --clobber
           echo "https://github.com/${{ github.repository }}/releases/tag/$TAG"
