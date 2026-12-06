@@ -52,8 +52,10 @@ jobs:
           if [ -n "${KEY_B64:-}" ]; then
             echo "$KEY_B64" | base64 -d > /tmp/key.pk8
             openssl pkcs8 -inform DER -in /tmp/key.pk8 -nocrypt -out /tmp/key.pem
-            openssl req -new -x509 -key /tmp/key.pem -out /tmp/cert.pem -days 10950 \
-              -subj "/CN=DSH Go Plus/O=Mosota" >/dev/null 2>&1
+            # 证书必须固定：每次重新生成自签名证书，DER 就不同，Android 会把同
+            # 一把私钥的两个包当成不同签名，装不上（INSTALL_FAILED_UPDATE_INCOMPATIBLE）。
+            # 这份证书取自已经装在用户手机上的那一版（v1.6.1-plus.11）。
+            cp tooling/signing/dshgo-cert.pem /tmp/cert.pem
             openssl pkcs12 -export -inkey /tmp/key.pem -in /tmp/cert.pem -out /tmp/ks.p12 \
               -name dshgo -passout pass:"$KEY_PASS"
             keytool -importkeystore -srckeystore /tmp/ks.p12 -srcstoretype PKCS12 -srcalias dshgo \
