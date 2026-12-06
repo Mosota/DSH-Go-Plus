@@ -197,10 +197,10 @@ index 3f32425d1..240ac7e52 100644
          // Another app may have been changed meanwhile.
          textActions?.forget()
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
-index 3982b5b1d..20701178a 100644
+index 3982b5b1d..fcf6ddf52 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
-@@ -30,12 +30,16 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
+@@ -30,12 +30,14 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
  import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundControl
  import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundPreview
  import io.github.ccch1mneyyy.dsh_app.phone.background.SecureSettingsGrant
@@ -210,10 +210,8 @@ index 3982b5b1d..20701178a 100644
 -import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillDrafts
 +import io.github.ccch1mneyyy.dsh_app.phone.overlay.VscreenBallService
 +import io.github.ccch1mneyyy.dsh_app.phone.overlay.VscreenOverlayService
-+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillBridge
  import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillDrafter
 +import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillDrafts
-+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillLifecycle
 +import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillOutcomes
  import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillProblem
 +import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillReplayApps
@@ -221,7 +219,7 @@ index 3982b5b1d..20701178a 100644
  import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillRuns
  import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillService
  import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneTaskTrace
-@@ -47,6 +51,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTraceGate
+@@ -47,6 +49,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTraceGate
  import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTraceStore
  import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTraceSelfCheck
  import io.github.ccch1mneyyy.dsh_app.runtime.RuntimeController
@@ -229,7 +227,7 @@ index 3982b5b1d..20701178a 100644
  import io.github.ccch1mneyyy.dsh_app.runtime.DshService
  import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
  import java.io.File
-@@ -269,7 +274,10 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -269,7 +272,10 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      private val bridge = PhoneBridge(server, { line -> logger(line) }, { call ->
          if (call.name == DiagnosticsTool.NAME) PhoneCallWork({ call.run() })
          else if (call.name == PhoneToolCatalog.TASK) operatorBridge.admit(call, sessions)
@@ -241,7 +239,7 @@ index 3982b5b1d..20701178a 100644
      }, { end ->
          try {
              operatorBridge.endRun(end.sessionId, end.runId)
-@@ -462,7 +470,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -462,7 +468,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          PhoneRegistry.controlListener = this
          PhoneRegistry.unlocks = { policies().unlocks }
          // Never enter registry from a BackgroundControl callback's ownership monitor.
@@ -258,7 +256,7 @@ index 3982b5b1d..20701178a 100644
          background.onPreviewChanged = { main.post { preview.refresh() } }
          background.localOcrAllowed = { target ->
              isEnabled() && !isLocked() && target.packageName != app.packageName &&
-@@ -470,7 +486,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -470,7 +484,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          }
          (app as? Application)?.let { AppVisibility.register(it) }
          tasks.addListener { onTask(it) }
@@ -274,7 +272,7 @@ index 3982b5b1d..20701178a 100644
          // The app's start: a force stop took the accessibility service out of the settings.
          cleanupIo.execute { taskJournal.load(); emitStatus() }
          ticker.execute(::keep)
-@@ -480,6 +503,71 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -480,6 +501,71 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      fun isEnabled(): Boolean = switchedOn(app)
  
@@ -346,7 +344,7 @@ index 3982b5b1d..20701178a 100644
      /** Off stops control tasks after any in-flight keeper settings write; diagnostics keeps its transport.
       * On needs an engine restart (the UI does it); the rebind gap never holds this switch.
       */
-@@ -987,6 +1075,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -987,6 +1073,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      fun appDetailsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
  
@@ -375,7 +373,7 @@ index 3982b5b1d..20701178a 100644
      /** Debug probe only. The worker builds values; only the successful caller may persist them. */
      internal fun collectNavigationMaterial(driver: io.github.ccch1mneyyy.dsh_app.phone.a11y.MainScreenDriver,
                                            seq: Int, publish: (ByteArray) -> Unit) {
-@@ -1120,8 +1230,24 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1120,8 +1228,24 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      /** Called only on ticker: complete sampling and revision assignment cannot interleave. */
      private fun captureStatus(): Map<String, Any?> {
@@ -400,7 +398,7 @@ index 3982b5b1d..20701178a 100644
              "bridgeListening" to bridge.listening,
              "a11y" to linkedMapOf("enabled" to a11yEnabledInSettings(), "serviceConnected" to (PhoneRegistry.mainDriver != null)),
              "overlay" to (PhoneRegistry.overlayGate != null),
-@@ -1336,6 +1462,34 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1336,6 +1460,34 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      override fun system(): SystemApi = system
  
@@ -435,7 +433,7 @@ index 3982b5b1d..20701178a 100644
      override fun androidShell(): PhoneShellExecutor = PhoneShellExecutor { ownerId, command, timeoutMs, live, confirm ->
          shell.execute(ownerId, command, timeoutMs, live, confirm)
      }
-@@ -1373,6 +1527,17 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1373,6 +1525,17 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          internal val keeperSwitchLock = Any()
          private const val K_POLICIES = "policies"
          private const val K_TCP_FALLBACK = "tcpFallback"
@@ -7252,7 +7250,7 @@ index 10d1e549d..13f50c601 100644
      private fun stillWanted(ticket: Long): () -> Boolean = { attached && privilegedActions.current(ticket) }
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt
-index 1f26b7f33..6f9abfd6c 100644
+index 1f26b7f33..9b93e9484 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt
 @@ -253,9 +253,11 @@ class PhoneTaskSessions(
@@ -7283,10 +7281,9 @@ index 1f26b7f33..6f9abfd6c 100644
          run(admission, PhoneCore.REPLAY, emptyMap(), selection, selections, outcomes)
  
      internal fun nativeToolWork(call: McpServer.Dispatch.Call, exactPackage: Boolean = false,
--                               onEncoded: ((String, ToolOutput) -> Unit)? = null): PhoneCallWork {
++                               channelTool: Boolean = false,
+                                onEncoded: ((String, ToolOutput) -> Unit)? = null): PhoneCallWork {
 -        val admission = admit(call.caller)
-+                               onEncoded: ((String, ToolOutput) -> Unit)? = null,
-+                               channelTool: Boolean = false): PhoneCallWork {
 +        val admission = admit(call.caller, channelTool = channelTool)
          if (onEncoded != null) admission.task?.takeIf { it.sessionId != null && it.runId != null }?.core?.debugProbeDiagnostics = true
          val commit = PhoneReplyCommit()
