@@ -18046,7 +18046,7 @@ index 493a82cdc..0db73e716 100644
      "placeholders": {
        "version": {
 diff --git a/app/lib/phone/phone_channel.dart b/app/lib/phone/phone_channel.dart
-index 47cf30619..4d8804d35 100644
+index 47cf30619..6448deee5 100644
 --- a/app/lib/phone/phone_channel.dart
 +++ b/app/lib/phone/phone_channel.dart
 @@ -5,6 +5,8 @@
@@ -18252,7 +18252,7 @@ index 47cf30619..4d8804d35 100644
      bridgeListening: bridgeListening,
      a11y: a11y,
      a11yKeeper: a11yKeeper,
-@@ -785,6 +869,161 @@ class PhoneOverlayPrefs {
+@@ -785,6 +869,170 @@ class PhoneOverlayPrefs {
    int get hashCode => Object.hash(idleOpacity, autoCollapse, edgeGlow, systemIsland);
  }
  
@@ -18324,11 +18324,20 @@ index 47cf30619..4d8804d35 100644
 +      other.keepAliveEnabled == keepAliveEnabled &&
 +      other.keepAliveEconomy == keepAliveEconomy &&
 +      other.globalPowerSaver == globalPowerSaver &&
++      // 少写这一行会让「只改宽限时间」被判成没有变化，保存被短路掉（界面永远回到旧值）。
++      other.powerSaverGraceSeconds == powerSaverGraceSeconds &&
 +      other.watchSeconds == watchSeconds &&
 +      other.watchdogRunning == watchdogRunning;
 +
 +  @override
-+  int get hashCode => Object.hash(keepAliveEnabled, keepAliveEconomy, globalPowerSaver, watchSeconds, watchdogRunning);
++  int get hashCode => Object.hash(
++    keepAliveEnabled,
++    keepAliveEconomy,
++    globalPowerSaver,
++    powerSaverGraceSeconds,
++    watchSeconds,
++    watchdogRunning,
++  );
 +}
 +
 +// ── 悬浮球 ───────────────────────────────────────────────────────────────────
@@ -18414,7 +18423,7 @@ index 47cf30619..4d8804d35 100644
  // ── Results ──────────────────────────────────────────────────────────────────
  
  /// Only explicit one-shot native choices may answer an engine approval.
-@@ -860,16 +1099,22 @@ class PhoneFinish {
+@@ -860,16 +1108,22 @@ class PhoneFinish {
        PhoneFinish(closed: closed, busy: busy, opened: opened, launched: launched, notified: notified, current: false);
  }
  
@@ -18441,7 +18450,7 @@ index 47cf30619..4d8804d35 100644
  }
  
  /// Reply of `testScreen`: the main screen read once.
-@@ -1522,6 +1767,91 @@ class PhoneChannel {
+@@ -1522,6 +1776,91 @@ class PhoneChannel {
  
    Future<PhoneResult> setBackgroundMode(PhoneBackgroundMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
@@ -18533,7 +18542,7 @@ index 47cf30619..4d8804d35 100644
    /// The caller gates these actions on the advertised versioned capabilities.
    Future<PhoneResult> setPrivilegedMode(PhonePrivilegedMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
-@@ -1667,6 +1997,33 @@ class PhoneChannel {
+@@ -1667,6 +2006,33 @@ class PhoneChannel {
      }
    }
  
@@ -18567,7 +18576,7 @@ index 47cf30619..4d8804d35 100644
    /// The 悬浮条 settings; null without the native side.
    Future<PhoneOverlayPrefs?> overlayPrefs() => _overlay('overlayPrefs');
  
-@@ -1736,6 +2093,17 @@ class PhoneChannel {
+@@ -1736,6 +2102,17 @@ class PhoneChannel {
      }
    }
  
@@ -18585,7 +18594,7 @@ index 47cf30619..4d8804d35 100644
    /// The turn that drove the phone ended: closes the overlay and ends the
    /// task; with [reopen], brings the app forward on [sessionId] (just the app
    /// when null) if it is in the background, and says whether it came up.
-@@ -1779,3 +2147,14 @@ class PhoneChannel {
+@@ -1779,3 +2156,14 @@ class PhoneChannel {
      }
    }
  }
