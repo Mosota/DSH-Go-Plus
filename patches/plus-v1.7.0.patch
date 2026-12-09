@@ -11143,7 +11143,7 @@ index 3b9d192da..1affda520 100644
      fun loaderPath(abi: String): String = when (abi) {
          "arm64-v8a" -> "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
-index e4aa1c209..a64999b11 100644
+index e4aa1c209..15655c15a 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 @@ -29,16 +29,65 @@ class DshService : Service() {
@@ -11274,7 +11274,7 @@ index e4aa1c209..a64999b11 100644
 +                    settleWakeLock()
 +                    // 空闲满 grace 之后要再放一次锁：亮屏期间的信号可能刚刚过期。
 +                    // 空闲满宽限之后要再放一次锁：熄屏那一刻的信号可能刚刚过期。
-+                    keepAliveHandler.postDelayed({ settleWakeLock() }, PowerPolicy.IDLE_GRACE_MS + 5_000)
++                    keepAliveHandler.postDelayed({ settleWakeLock() }, KeepAliveGuard.powerSaverGraceMs(this) + 5_000)
 +                }
 +            }
 +        }
@@ -11289,7 +11289,7 @@ index e4aa1c209..a64999b11 100644
 +        val eco = KeepAliveGuard.globalPowerSaver(this)
 +        val starting = !running
 +        idleSince = PowerPolicy.nextIdleSince(idleSince, starting, busy, now)
-+        val keep = PowerPolicy.keepCpu(eco, starting, busy, idleSince, now)
++        val keep = PowerPolicy.keepCpu(eco, starting, busy, idleSince, now, KeepAliveGuard.powerSaverGraceMs(this))
 +        if (keep) acquireWakeLock() else releaseWakeLock()
 +        keepAliveHandler.removeCallbacks(recheck)
 +        keepAliveHandler.postDelayed(recheck, if (eco) PowerPolicy.RECHECK_MS else 30_000)
@@ -11528,10 +11528,10 @@ index 3e902fedc..b1e023409 100644
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt
 new file mode 100644
-index 000000000..80df5dc43
+index 000000000..4c8e694ee
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,250 @@
 +package io.github.ccch1mneyyy.dsh_app.runtime
 +
 +import android.content.Context
@@ -11559,6 +11559,7 @@ index 000000000..80df5dc43
 +    private const val K_ENABLED = "keepAliveEnabled"
 +    private const val K_ECONOMY = "keepAliveEconomy"
 +    private const val K_GLOBAL_SAVER = "globalPowerSaver"
++    private const val K_GRACE_SECONDS = "powerSaverGraceSeconds"
 +    const val PKG = "io.github.mosota.dshgo"
 +    private const val SERVICE = "$PKG/io.github.ccch1mneyyy.dsh_app.runtime.DshService"
 +
@@ -11570,6 +11571,12 @@ index 000000000..80df5dc43
 +    fun keepAliveEnabled(context: Context): Boolean = pref(context).getBoolean(K_ENABLED, true)
 +    fun economyEnabled(context: Context): Boolean = pref(context).getBoolean(K_ECONOMY, true)
 +    fun globalPowerSaver(context: Context): Boolean = pref(context).getBoolean(K_GLOBAL_SAVER, false)
++
++    /** 全局省电的宽限：任务结束后再占住 CPU 多久（秒，0–3600，默认 60）。 */
++    fun powerSaverGraceSeconds(context: Context): Int =
++        pref(context).getInt(K_GRACE_SECONDS, 60).coerceIn(0, 3600)
++
++    fun powerSaverGraceMs(context: Context): Long = powerSaverGraceSeconds(context) * 1000L
 +
 +    /** The watchdog's probe interval: global saver wins, then economy, then the normal 60 s. */
 +    fun watchSeconds(context: Context): Int = when {
@@ -11583,6 +11590,7 @@ index 000000000..80df5dc43
 +        "keepAliveEnabled" to keepAliveEnabled(context),
 +        "keepAliveEconomy" to economyEnabled(context),
 +        "globalPowerSaver" to globalPowerSaver(context),
++        "powerSaverGraceSeconds" to powerSaverGraceSeconds(context),
 +        "watchSeconds" to watchSeconds(context),
 +        "watchdogRunning" to (readPid(context) != null),
 +    )
@@ -11594,6 +11602,7 @@ index 000000000..80df5dc43
 +        (args[K_ENABLED] as? Boolean)?.let { edit.putBoolean(K_ENABLED, it) }
 +        (args[K_ECONOMY] as? Boolean)?.let { edit.putBoolean(K_ECONOMY, it) }
 +        (args[K_GLOBAL_SAVER] as? Boolean)?.let { edit.putBoolean(K_GLOBAL_SAVER, it) }
++        (args[K_GRACE_SECONDS] as? Number)?.let { edit.putInt(K_GRACE_SECONDS, it.toInt().coerceIn(0, 3600)) }
 +        edit.apply()
 +        PowerSaver.refresh(app)
 +        DshService.refreshKeepAlive(app)
@@ -11788,10 +11797,10 @@ index 3b9544f28..c63122092 100644
      /** `/root/手机存储` → `/sdcard` inside the rootfs, present only while the mode is on. */
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt
 new file mode 100644
-index 000000000..b5fef9499
+index 000000000..a95fa3dcf
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,51 @@
 +package io.github.ccch1mneyyy.dsh_app.runtime
 +
 +/**
@@ -11803,12 +11812,12 @@ index 000000000..b5fef9499
 + * 规则：
 + * - 省电关闭 → 一直持锁（保持现状）；
 + * - 省电开启 → **只有任务在跑（或引擎正在启动）时持锁**；任务结束后再宽限
-+ *   [IDLE_GRACE_MS]（收尾、写盘、发通知），之后放锁交给系统休眠。
++ *   `graceMs`（收尾、写盘、发通知，用户可在设置里改），之后放锁交给系统休眠。
 + *   引擎进程照常存在，只是不阻止休眠。
 + */
 +object PowerPolicy {
-+    /** 任务刚结束还会收尾、写盘、发通知：宽限这么久才真正放锁。 */
-+    const val IDLE_GRACE_MS = 60_000L
++    /** 任务刚结束还会收尾、写盘、发通知：默认宽限这么久才真正放锁（可在设置里改）。 */
++    const val DEFAULT_GRACE_MS = 60_000L
 +
 +    /** 省电开启时多久重算一次（毫秒）。 */
 +    const val RECHECK_MS = 60_000L
@@ -11820,11 +11829,12 @@ index 000000000..b5fef9499
 +        busy: Boolean,
 +        idleSince: Long,
 +        now: Long,
++        graceMs: Long = DEFAULT_GRACE_MS,
 +    ): Boolean {
 +        if (!eco) return true
 +        if (starting || busy) return true
 +        if (idleSince <= 0L || now < idleSince) return true
-+        return now - idleSince < IDLE_GRACE_MS
++        return now - idleSince < graceMs
 +    }
 +
 +    /**
@@ -17909,7 +17919,7 @@ index 493a82cdc..0db73e716 100644
      "placeholders": {
        "version": {
 diff --git a/app/lib/phone/phone_channel.dart b/app/lib/phone/phone_channel.dart
-index 47cf30619..bcbcd89cc 100644
+index 47cf30619..9f35768a2 100644
 --- a/app/lib/phone/phone_channel.dart
 +++ b/app/lib/phone/phone_channel.dart
 @@ -5,6 +5,8 @@
@@ -18115,7 +18125,7 @@ index 47cf30619..bcbcd89cc 100644
      bridgeListening: bridgeListening,
      a11y: a11y,
      a11yKeeper: a11yKeeper,
-@@ -785,6 +869,150 @@ class PhoneOverlayPrefs {
+@@ -785,6 +869,157 @@ class PhoneOverlayPrefs {
    int get hashCode => Object.hash(idleOpacity, autoCollapse, edgeGlow, systemIsland);
  }
  
@@ -18129,6 +18139,7 @@ index 47cf30619..bcbcd89cc 100644
 +    this.keepAliveEnabled = true,
 +    this.keepAliveEconomy = true,
 +    this.globalPowerSaver = false,
++    this.powerSaverGraceSeconds = 60,
 +    this.watchSeconds = 60,
 +    this.watchdogRunning = false,
 +  });
@@ -18137,6 +18148,7 @@ index 47cf30619..bcbcd89cc 100644
 +    keepAliveEnabled: m['keepAliveEnabled'] == null ? true : _flag(m['keepAliveEnabled']),
 +    keepAliveEconomy: m['keepAliveEconomy'] == null ? true : _flag(m['keepAliveEconomy']),
 +    globalPowerSaver: _flag(m['globalPowerSaver']),
++    powerSaverGraceSeconds: (_int(m['powerSaverGraceSeconds']) ?? 60).clamp(0, 3600),
 +    watchSeconds: _int(m['watchSeconds']) ?? 60,
 +    watchdogRunning: _flag(m['watchdogRunning']),
 +  );
@@ -18150,6 +18162,9 @@ index 47cf30619..bcbcd89cc 100644
 +  /// 全局省电: independent and highest priority; pauses idle preview and lowers log writes.
 +  final bool globalPowerSaver;
 +
++  /// 全局省电的宽限：任务结束后再占住 CPU 多少秒（0–3600）。
++  final int powerSaverGraceSeconds;
++
 +  /// What the native side actually uses now (300 with either saver, else 60).
 +  final int watchSeconds;
 +
@@ -18160,12 +18175,14 @@ index 47cf30619..bcbcd89cc 100644
 +    bool? keepAliveEnabled,
 +    bool? keepAliveEconomy,
 +    bool? globalPowerSaver,
++    int? powerSaverGraceSeconds,
 +    int? watchSeconds,
 +    bool? watchdogRunning,
 +  }) => PhoneKeepAlivePrefs(
 +    keepAliveEnabled: keepAliveEnabled ?? this.keepAliveEnabled,
 +    keepAliveEconomy: keepAliveEconomy ?? this.keepAliveEconomy,
 +    globalPowerSaver: globalPowerSaver ?? this.globalPowerSaver,
++    powerSaverGraceSeconds: powerSaverGraceSeconds ?? this.powerSaverGraceSeconds,
 +    watchSeconds: watchSeconds ?? this.watchSeconds,
 +    watchdogRunning: watchdogRunning ?? this.watchdogRunning,
 +  );
@@ -18266,7 +18283,7 @@ index 47cf30619..bcbcd89cc 100644
  // ── Results ──────────────────────────────────────────────────────────────────
  
  /// Only explicit one-shot native choices may answer an engine approval.
-@@ -860,16 +1088,22 @@ class PhoneFinish {
+@@ -860,16 +1095,22 @@ class PhoneFinish {
        PhoneFinish(closed: closed, busy: busy, opened: opened, launched: launched, notified: notified, current: false);
  }
  
@@ -18293,7 +18310,7 @@ index 47cf30619..bcbcd89cc 100644
  }
  
  /// Reply of `testScreen`: the main screen read once.
-@@ -1522,6 +1756,91 @@ class PhoneChannel {
+@@ -1522,6 +1763,91 @@ class PhoneChannel {
  
    Future<PhoneResult> setBackgroundMode(PhoneBackgroundMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
@@ -18385,7 +18402,7 @@ index 47cf30619..bcbcd89cc 100644
    /// The caller gates these actions on the advertised versioned capabilities.
    Future<PhoneResult> setPrivilegedMode(PhonePrivilegedMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
-@@ -1667,6 +1986,31 @@ class PhoneChannel {
+@@ -1667,6 +1993,33 @@ class PhoneChannel {
      }
    }
  
@@ -18397,10 +18414,12 @@ index 47cf30619..bcbcd89cc 100644
 +    bool? keepAliveEnabled,
 +    bool? keepAliveEconomy,
 +    bool? globalPowerSaver,
++    int? powerSaverGraceSeconds,
 +  }) => _keepAlive('setKeepAlivePrefs', {
 +    'keepAliveEnabled': ?keepAliveEnabled,
 +    'keepAliveEconomy': ?keepAliveEconomy,
 +    'globalPowerSaver': ?globalPowerSaver,
++    'powerSaverGraceSeconds': ?powerSaverGraceSeconds,
 +  });
 +
 +  Future<PhoneKeepAlivePrefs?> _keepAlive(String method, [Object? args]) async {
@@ -18417,7 +18436,7 @@ index 47cf30619..bcbcd89cc 100644
    /// The 悬浮条 settings; null without the native side.
    Future<PhoneOverlayPrefs?> overlayPrefs() => _overlay('overlayPrefs');
  
-@@ -1736,6 +2080,17 @@ class PhoneChannel {
+@@ -1736,6 +2089,17 @@ class PhoneChannel {
      }
    }
  
@@ -18435,7 +18454,7 @@ index 47cf30619..bcbcd89cc 100644
    /// The turn that drove the phone ended: closes the overlay and ends the
    /// task; with [reopen], brings the app forward on [sessionId] (just the app
    /// when null) if it is in the background, and says whether it came up.
-@@ -1779,3 +2134,14 @@ class PhoneChannel {
+@@ -1779,3 +2143,14 @@ class PhoneChannel {
      }
    }
  }
@@ -18489,10 +18508,10 @@ index f78983a26..291e3a429 100644
    /// spoken label.
 diff --git a/app/lib/state/keep_alive_prefs.dart b/app/lib/state/keep_alive_prefs.dart
 new file mode 100644
-index 000000000..276a4f577
+index 000000000..fcd9a5a30
 --- /dev/null
 +++ b/app/lib/state/keep_alive_prefs.dart
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,51 @@
 +import 'package:flutter_riverpod/flutter_riverpod.dart';
 +
 +import '../phone/phone_channel.dart';
@@ -18524,6 +18543,9 @@ index 000000000..276a4f577
 +
 +  Future<void> setGlobalPowerSaver(bool saver) => _save(state.copyWith(globalPowerSaver: saver));
 +
++  Future<void> setPowerSaverGraceSeconds(int seconds) =>
++      _save(state.copyWith(powerSaverGraceSeconds: seconds.clamp(0, 3600)));
++
 +  Future<void> _save(PhoneKeepAlivePrefs next) async {
 +    await _loaded;
 +    if (!ref.mounted || next == state) return;
@@ -18532,6 +18554,7 @@ index 000000000..276a4f577
 +      keepAliveEnabled: next.keepAliveEnabled,
 +      keepAliveEconomy: next.keepAliveEconomy,
 +      globalPowerSaver: next.globalPowerSaver,
++      powerSaverGraceSeconds: next.powerSaverGraceSeconds,
 +    );
 +    if (stored != null && ref.mounted) state = stored;
 +  }
@@ -22452,7 +22475,7 @@ index 9abb0acff..3e16d223c 100644
          ),
          SettingsSection(
 diff --git a/app/lib/ui/settings/performance_page.dart b/app/lib/ui/settings/performance_page.dart
-index b0651618b..38eb1b9f1 100644
+index b0651618b..dc553ef7e 100644
 --- a/app/lib/ui/settings/performance_page.dart
 +++ b/app/lib/ui/settings/performance_page.dart
 @@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22472,7 +22495,7 @@ index b0651618b..38eb1b9f1 100644
      final notifier = ref.read(performancePrefsProvider.notifier);
      final ohos = ref.watch(operatingSystemProvider) == 'ohos';
      return AppPage.list(
-@@ -99,6 +102,25 @@ class PerformancePage extends ConsumerWidget {
+@@ -99,6 +102,33 @@ class PerformancePage extends ConsumerWidget {
                ),
              ],
            ),
@@ -22489,15 +22512,59 @@ index b0651618b..38eb1b9f1 100644
 +            SettingsSwitchTile(
 +              key: const ValueKey('global-power-saver'),
 +              title: '全局省电',
-+              subtitle: '只放 CPU、不冻结引擎：只有任务在跑时才占住 CPU；任务结束 60 秒后（留时间收尾）释放唤醒锁交给系统休眠，同时停预览、日志静默、守护 10 分钟一探、状态 15 秒一刷。有任务立刻恢复',
++              subtitle: '只放 CPU、不冻结引擎：只有任务在跑时才占住 CPU；任务结束并过了下面的宽限时间后，释放唤醒锁交给系统休眠，同时停预览、日志静默、守护 10 分钟一探、状态 15 秒一刷。有任务立刻恢复',
 +              value: keep.globalPowerSaver,
 +              onChanged: (v) => unawaited(ref.read(keepAlivePrefsProvider.notifier).setGlobalPowerSaver(v)),
++            ),
++            SettingsTile(
++              key: const ValueKey('global-power-saver-grace'),
++              title: '宽限时间',
++              subtitle: '任务结束后再占住 CPU 多久，给收尾、写盘、发通知留时间',
++              value: _graceLabel(keep.powerSaverGraceSeconds),
++              chevron: true,
++              onTap: () => _pickGrace(context, ref, keep.powerSaverGraceSeconds),
 +            ),
 +          ],
 +        ),
          SettingsSection(
            title: l10n.performanceEffects,
            children: [
+@@ -139,3 +169,35 @@ class PerformancePage extends ConsumerWidget {
+     );
+   }
+ }
++
++/// 宽限时间的可选值（秒）。
++const _graceOptions = <int>[0, 15, 30, 60, 120, 300, 600];
++
++String _graceLabel(int seconds) {
++  if (seconds <= 0) return '0 秒（任务结束立刻放锁）';
++  if (seconds < 60) return '$seconds 秒';
++  final minutes = seconds ~/ 60;
++  return '$minutes 分钟';
++}
++
++Future<void> _pickGrace(BuildContext context, WidgetRef ref, int current) async {
++  final picked = await showModalBottomSheet<int>(
++    context: context,
++    showDragHandle: true,
++    builder: (sheet) => SafeArea(
++      child: Column(
++        mainAxisSize: MainAxisSize.min,
++        children: [
++          for (final seconds in _graceOptions)
++            ListTile(
++              title: Text(_graceLabel(seconds)),
++              trailing: seconds == current ? const Icon(Icons.check) : null,
++              onTap: () => Navigator.of(sheet).pop(seconds),
++            ),
++        ],
++      ),
++    ),
++  );
++  if (picked == null) return;
++  await ref.read(keepAlivePrefsProvider.notifier).setPowerSaverGraceSeconds(picked);
++}
 diff --git a/app/lib/ui/settings/settings_screen.dart b/app/lib/ui/settings/settings_screen.dart
 index f48b78e3a..2c84a81d8 100644
 --- a/app/lib/ui/settings/settings_screen.dart
