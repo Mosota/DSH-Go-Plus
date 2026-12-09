@@ -11143,7 +11143,7 @@ index 3b9d192da..1affda520 100644
      fun loaderPath(abi: String): String = when (abi) {
          "arm64-v8a" -> "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
-index e4aa1c209..b2fc77f82 100644
+index e4aa1c209..a64999b11 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 @@ -29,16 +29,65 @@ class DshService : Service() {
@@ -11249,15 +11249,18 @@ index e4aa1c209..b2fc77f82 100644
          installSink?.let { RuntimeController.get(this).removeSink(it) }
          installSink = null
          networkWatch?.let { RuntimeController.get(this).onNetworkWatchStopped(it) }
-@@ -198,21 +257,84 @@ class DshService : Service() {
+@@ -198,21 +257,90 @@ class DshService : Service() {
          controller.note(line)
      }
  
 +    /** 省电开关或前台状态变了，别等下一次事件才放锁。 */
 +    private val recheck = Runnable { settleWakeLock() }
 +
-+    /** 屏幕是否亮着：省电模式下这是"该不该占 CPU"的关键输入。 */
++    /** 屏幕是否亮着（熄屏时再排一次宽限后的重算）。 */
 +    @Volatile private var interactive = true
++
++    /** 进入空闲的起点（0 = 当前不算空闲）。由 [PowerPolicy.nextIdleSince] 维护。 */
++    private var idleSince = 0L
 +
 +    private val screenReceiver = object : android.content.BroadcastReceiver() {
 +        override fun onReceive(context: Context?, intent: Intent?) {
@@ -11270,7 +11273,8 @@ index e4aa1c209..b2fc77f82 100644
 +                    interactive = false
 +                    settleWakeLock()
 +                    // 空闲满 grace 之后要再放一次锁：亮屏期间的信号可能刚刚过期。
-+                    keepAliveHandler.postDelayed({ settleWakeLock() }, PowerPolicy.RECHECK_MS)
++                    // 空闲满宽限之后要再放一次锁：熄屏那一刻的信号可能刚刚过期。
++                    keepAliveHandler.postDelayed({ settleWakeLock() }, PowerPolicy.IDLE_GRACE_MS + 5_000)
 +                }
 +            }
 +        }
@@ -11281,9 +11285,11 @@ index e4aa1c209..b2fc77f82 100644
 +     * 只释放唤醒锁让系统能休眠。
 +     */
 +    private fun settleWakeLock() {
++        val now = System.currentTimeMillis()
 +        val eco = KeepAliveGuard.globalPowerSaver(this)
 +        val starting = !running
-+        val keep = PowerPolicy.keepCpu(eco, starting, busy)
++        idleSince = PowerPolicy.nextIdleSince(idleSince, starting, busy, now)
++        val keep = PowerPolicy.keepCpu(eco, starting, busy, idleSince, now)
 +        if (keep) acquireWakeLock() else releaseWakeLock()
 +        keepAliveHandler.removeCallbacks(recheck)
 +        keepAliveHandler.postDelayed(recheck, if (eco) PowerPolicy.RECHECK_MS else 30_000)
@@ -11334,7 +11340,7 @@ index e4aa1c209..b2fc77f82 100644
          const val ACTION_INSTALL = "io.github.ccch1mneyyy.dsh_app.INSTALL"
          const val ACTION_INSTALL_DONE = "io.github.ccch1mneyyy.dsh_app.INSTALL_DONE"
          const val ACTION_START = "io.github.ccch1mneyyy.dsh_app.START"
-@@ -305,10 +427,19 @@ class DshService : Service() {
+@@ -305,10 +433,19 @@ class DshService : Service() {
                  .setContentIntent(openApp(context, NOTIFICATION_ID))
                  .setOngoing(true)
                  .setOnlyAlertOnce(true)
@@ -11354,7 +11360,7 @@ index e4aa1c209..b2fc77f82 100644
  
          /**
           * A line about the voice model download (texts come from Dart, in the app's language): shown
-@@ -397,6 +528,8 @@ class DshService : Service() {
+@@ -397,6 +534,8 @@ class DshService : Service() {
                  .setContentTitle(PhoneNotificationMarker.label(AppStrings.APP_NAME))
                  .setContentText(phoneLine ?: voice ?: text)
                  .setOngoing(true)
@@ -11782,10 +11788,10 @@ index 3b9544f28..c63122092 100644
      /** `/root/手机存储` → `/sdcard` inside the rootfs, present only while the mode is on. */
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt
 new file mode 100644
-index 000000000..59fc1a9fa
+index 000000000..b5fef9499
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,50 @@
 +package io.github.ccch1mneyyy.dsh_app.runtime
 +
 +/**
@@ -11796,17 +11802,44 @@ index 000000000..59fc1a9fa
 + *
 + * 规则：
 + * - 省电关闭 → 一直持锁（保持现状）；
-+ * - 省电开启 → **只有任务在跑（或引擎正在启动）时持锁**，其余时间一律放锁，
-+ *   交给系统休眠；引擎进程照常存在，只是不阻止休眠。
++ * - 省电开启 → **只有任务在跑（或引擎正在启动）时持锁**；任务结束后再宽限
++ *   [IDLE_GRACE_MS]（收尾、写盘、发通知），之后放锁交给系统休眠。
++ *   引擎进程照常存在，只是不阻止休眠。
 + */
 +object PowerPolicy {
++    /** 任务刚结束还会收尾、写盘、发通知：宽限这么久才真正放锁。 */
++    const val IDLE_GRACE_MS = 60_000L
++
 +    /** 省电开启时多久重算一次（毫秒）。 */
 +    const val RECHECK_MS = 60_000L
 +
 +    /** 纯函数，便于单测：返回这次是否应该占住 CPU。 */
-+    fun keepCpu(eco: Boolean, starting: Boolean, busy: Boolean): Boolean {
++    fun keepCpu(
++        eco: Boolean,
++        starting: Boolean,
++        busy: Boolean,
++        idleSince: Long,
++        now: Long,
++    ): Boolean {
 +        if (!eco) return true
-+        return starting || busy
++        if (starting || busy) return true
++        if (idleSince <= 0L || now < idleSince) return true
++        return now - idleSince < IDLE_GRACE_MS
++    }
++
++    /**
++     * 维护 idleSince 的状态机：任一「有事」信号出现就清零，全部为假的第一次调用记下时间。
++     * 返回更新后的 idleSince（0 表示当前不处于空闲）。
++     */
++    fun nextIdleSince(
++        current: Long,
++        starting: Boolean,
++        busy: Boolean,
++        now: Long,
++    ): Long {
++        if (starting || busy) return 0L
++        if (current <= 0L || now < current) return now
++        return current
 +    }
 +}
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
@@ -22419,7 +22452,7 @@ index 9abb0acff..3e16d223c 100644
          ),
          SettingsSection(
 diff --git a/app/lib/ui/settings/performance_page.dart b/app/lib/ui/settings/performance_page.dart
-index b0651618b..755c485f8 100644
+index b0651618b..38eb1b9f1 100644
 --- a/app/lib/ui/settings/performance_page.dart
 +++ b/app/lib/ui/settings/performance_page.dart
 @@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22456,7 +22489,7 @@ index b0651618b..755c485f8 100644
 +            SettingsSwitchTile(
 +              key: const ValueKey('global-power-saver'),
 +              title: '全局省电',
-+              subtitle: '只放 CPU、不冻结引擎：只有任务在跑时才占住 CPU；没有任务时释放唤醒锁交给系统休眠，同时停预览、日志静默、守护 10 分钟一探、状态 15 秒一刷。有任务立刻恢复',
++              subtitle: '只放 CPU、不冻结引擎：只有任务在跑时才占住 CPU；任务结束 60 秒后（留时间收尾）释放唤醒锁交给系统休眠，同时停预览、日志静默、守护 10 分钟一探、状态 15 秒一刷。有任务立刻恢复',
 +              value: keep.globalPowerSaver,
 +              onChanged: (v) => unawaited(ref.read(keepAlivePrefsProvider.notifier).setGlobalPowerSaver(v)),
 +            ),
