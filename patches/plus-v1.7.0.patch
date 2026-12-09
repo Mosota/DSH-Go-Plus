@@ -22475,7 +22475,7 @@ index 9abb0acff..3e16d223c 100644
          ),
          SettingsSection(
 diff --git a/app/lib/ui/settings/performance_page.dart b/app/lib/ui/settings/performance_page.dart
-index b0651618b..dc553ef7e 100644
+index b0651618b..b3290a6ac 100644
 --- a/app/lib/ui/settings/performance_page.dart
 +++ b/app/lib/ui/settings/performance_page.dart
 @@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22520,7 +22520,7 @@ index b0651618b..dc553ef7e 100644
 +              key: const ValueKey('global-power-saver-grace'),
 +              title: '宽限时间',
 +              subtitle: '任务结束后再占住 CPU 多久，给收尾、写盘、发通知留时间',
-+              value: _graceLabel(keep.powerSaverGraceSeconds),
++              value: Text(_graceLabel(keep.powerSaverGraceSeconds)),
 +              chevron: true,
 +              onTap: () => _pickGrace(context, ref, keep.powerSaverGraceSeconds),
 +            ),
