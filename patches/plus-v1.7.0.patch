@@ -11143,7 +11143,7 @@ index 3b9d192da..1affda520 100644
      fun loaderPath(abi: String): String = when (abi) {
          "arm64-v8a" -> "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
-index e4aa1c209..23ab9123a 100644
+index e4aa1c209..0e3d25a45 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 @@ -29,16 +29,65 @@ class DshService : Service() {
@@ -11249,7 +11249,7 @@ index e4aa1c209..23ab9123a 100644
          installSink?.let { RuntimeController.get(this).removeSink(it) }
          installSink = null
          networkWatch?.let { RuntimeController.get(this).onNetworkWatchStopped(it) }
-@@ -198,21 +257,89 @@ class DshService : Service() {
+@@ -198,21 +257,90 @@ class DshService : Service() {
          controller.note(line)
      }
  
@@ -11285,13 +11285,14 @@ index e4aa1c209..23ab9123a 100644
 +     */
 +    private fun settleWakeLock() {
 +        val now = System.currentTimeMillis()
-+        val eco = KeepAliveGuard.globalPowerSaver(this)
++        // 省电等级 > 0（省电或极致省电）时才把重算间隔拉长。
++        val saving = KeepAliveGuard.economyEnabled(this) || KeepAliveGuard.globalPowerSaver(this)
 +        val starting = !running
 +        idleSince = PowerPolicy.nextIdleSince(idleSince, starting, busy, now)
-+        val keep = PowerPolicy.keepCpu(eco, starting, busy, idleSince, now, KeepAliveGuard.powerSaverGraceMs(this))
++        val keep = PowerPolicy.keepCpu(starting, busy, idleSince, now, KeepAliveGuard.powerSaverGraceMs(this))
 +        if (keep) acquireWakeLock() else releaseWakeLock()
 +        keepAliveHandler.removeCallbacks(recheck)
-+        keepAliveHandler.postDelayed(recheck, if (eco) PowerPolicy.RECHECK_MS else 30_000)
++        keepAliveHandler.postDelayed(recheck, if (saving) PowerPolicy.RECHECK_MS else 30_000)
 +    }
 +
      private fun acquireWakeLock() {
@@ -11339,7 +11340,7 @@ index e4aa1c209..23ab9123a 100644
          const val ACTION_INSTALL = "io.github.ccch1mneyyy.dsh_app.INSTALL"
          const val ACTION_INSTALL_DONE = "io.github.ccch1mneyyy.dsh_app.INSTALL_DONE"
          const val ACTION_START = "io.github.ccch1mneyyy.dsh_app.START"
-@@ -305,10 +432,19 @@ class DshService : Service() {
+@@ -305,10 +433,19 @@ class DshService : Service() {
                  .setContentIntent(openApp(context, NOTIFICATION_ID))
                  .setOngoing(true)
                  .setOnlyAlertOnce(true)
@@ -11359,7 +11360,7 @@ index e4aa1c209..23ab9123a 100644
  
          /**
           * A line about the voice model download (texts come from Dart, in the app's language): shown
-@@ -397,6 +533,8 @@ class DshService : Service() {
+@@ -397,6 +534,8 @@ class DshService : Service() {
                  .setContentTitle(PhoneNotificationMarker.label(AppStrings.APP_NAME))
                  .setContentText(phoneLine ?: voice ?: text)
                  .setOngoing(true)
@@ -11796,10 +11797,10 @@ index 3b9544f28..c63122092 100644
      /** `/root/手机存储` → `/sdcard` inside the rootfs, present only while the mode is on. */
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt
 new file mode 100644
-index 000000000..a95fa3dcf
+index 000000000..87d3e9ebd
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,45 @@
 +package io.github.ccch1mneyyy.dsh_app.runtime
 +
 +/**
@@ -11808,29 +11809,28 @@ index 000000000..a95fa3dcf
 + * 设计参照 DSHA 的 `PowerPolicy`：**只决定要不要占住 CPU，从不暂停/结束引擎进程**。
 + * 之前那版省电模式会冻结引擎，结果连任务都起不来——这里从根上不做那种事。
 + *
-+ * 规则：
-+ * - 省电关闭 → 一直持锁（保持现状）；
-+ * - 省电开启 → **只有任务在跑（或引擎正在启动）时持锁**；任务结束后再宽限
-+ *   `graceMs`（收尾、写盘、发通知，用户可在设置里改），之后放锁交给系统休眠。
-+ *   引擎进程照常存在，只是不阻止休眠。
++ * CPU 占用规则（与省电等级无关，任何等级都一样）：**只有任务在跑（或引擎正在启动）
++ * 时占住 CPU**；任务结束后再宽限 `graceMs`（收尾、写盘、发通知，用户可设），
++ * 之后放锁交给系统休眠。引擎进程照常存在，只是不阻止休眠。
++ *
++ * 省电等级（0 关 / 1 省电 / 2 极致省电）影响的是探测频率、预览、日志与状态刷新，
++ * 见 [KeepAliveGuard.watchSeconds] 与 `PowerSaver`。
 + */
 +object PowerPolicy {
 +    /** 任务刚结束还会收尾、写盘、发通知：默认宽限这么久才真正放锁（可在设置里改）。 */
 +    const val DEFAULT_GRACE_MS = 60_000L
 +
-+    /** 省电开启时多久重算一次（毫秒）。 */
++    /** 多久重算一次（毫秒）。 */
 +    const val RECHECK_MS = 60_000L
 +
 +    /** 纯函数，便于单测：返回这次是否应该占住 CPU。 */
 +    fun keepCpu(
-+        eco: Boolean,
 +        starting: Boolean,
 +        busy: Boolean,
 +        idleSince: Long,
 +        now: Long,
 +        graceMs: Long = DEFAULT_GRACE_MS,
 +    ): Boolean {
-+        if (!eco) return true
 +        if (starting || busy) return true
 +        if (idleSince <= 0L || now < idleSince) return true
 +        return now - idleSince < graceMs
@@ -11840,12 +11840,7 @@ index 000000000..a95fa3dcf
 +     * 维护 idleSince 的状态机：任一「有事」信号出现就清零，全部为假的第一次调用记下时间。
 +     * 返回更新后的 idleSince（0 表示当前不处于空闲）。
 +     */
-+    fun nextIdleSince(
-+        current: Long,
-+        starting: Boolean,
-+        busy: Boolean,
-+        now: Long,
-+    ): Long {
++    fun nextIdleSince(current: Long, starting: Boolean, busy: Boolean, now: Long): Long {
 +        if (starting || busy) return 0L
 +        if (current <= 0L || now < current) return now
 +        return current
@@ -13041,7 +13036,7 @@ index 86f03524d..e9b058622 100644
      'visualReplies': s.visualReplies,
    };
 diff --git a/app/lib/l10n/app_en.arb b/app/lib/l10n/app_en.arb
-index accba9a6f..b6472a84e 100644
+index accba9a6f..3b09ed9c7 100644
 --- a/app/lib/l10n/app_en.arb
 +++ b/app/lib/l10n/app_en.arb
 @@ -3,8 +3,8 @@
@@ -13193,7 +13188,28 @@ index accba9a6f..b6472a84e 100644
    "marketUpdateAvailable": "Update available",
    "marketBlockedTitle": "This version was withdrawn",
    "marketBlockedMessage": "The installed {version} was withdrawn from the plugin market. Uninstalling it is recommended.",
-@@ -4075,7 +4075,7 @@
+@@ -4044,6 +4044,20 @@
+   "performanceFrameCache": "Frame cache",
+   "performanceFrameCacheHint": "Smoother, with slightly more touch delay",
+   "searchKwRefreshRate": "refresh rate high refresh 120Hz 90Hz smooth",
++  "powerSaverGraceTitle": "Grace period",
++  "powerSaverGraceHint": "How long to keep holding the CPU after a task ends, so it can wind down, flush to disk and post its notification. 0 seconds releases the lock as soon as the task ends.",
++  "powerSaverGraceZero": "0 seconds (release as soon as the task ends)",
++  "powerSaverGraceSeconds": "{n} seconds",
++  "powerSaverGraceMinutes": "{n} minutes",
++  "powerSaverLevelTitle": "Power saving",
++  "powerSaverLevelHint": "Higher levels save more power and cost a slower wake-up after deep sleep. Saving power only changes whether the CPU is held and how often the watchdog probes; it never freezes or kills the engine.",
++  "powerSaverLevelOff": "Off",
++  "powerSaverLevelSaver": "Saver",
++  "powerSaverLevelMax": "Maximum",
++  "powerSaverLevelOffHint": "Hold the CPU only while a task runs, release as soon as it ends; the watchdog probes every minute and status refreshes fastest",
++  "powerSaverLevelSaverHint": "The watchdog probes every 5 minutes and status refreshes every 5 seconds; waking from deep sleep is a little slower",
++  "powerSaverLevelMaxHint": "Watchdog every 10 minutes, preview paused, quiet logs, status every 15 seconds; the CPU is held only while a task runs",
++  "powerSaverGraceRowHint": "How long to keep holding the CPU after a task ends, so it can wind down, flush to disk and post its notification",
+   "petActionSending": "Sending…",
+   "petActionTargetChanged": "Host changed. Reopen Quick ask; your text is kept.",
+   "petActionSendFailed": "Couldn’t send. Your text is kept; try again.",
+@@ -4075,7 +4089,7 @@
    "phoneEngineTitle": "Local engine",
    "phoneEngineLocal": "This phone’s engine",
    "phoneEngineLogs": "Logs",
@@ -13202,7 +13218,7 @@ index accba9a6f..b6472a84e 100644
    "phoneEngineKeepAlive": "Background running",
    "phoneEngineKeepAliveHint": "Prevent Android from stopping the engine",
    "phoneEngineDiagnostics": "Diagnostics",
-@@ -4092,7 +4092,7 @@
+@@ -4092,7 +4106,7 @@
    "phoneEngineReset": "Reset runtime",
    "phoneEngineResetHint": "Delete chats and files, then extract again",
    "phoneEngineResetTitle": "Reset the runtime?",
@@ -13211,7 +13227,7 @@ index accba9a6f..b6472a84e 100644
    "phoneEngineKeepUiSkills": "Keep interface settings and skills",
    "phoneEngineKeepPluginsSettings": "Keep installed plugins and settings",
    "phoneEngineDeleteReset": "Delete and reset",
-@@ -4166,7 +4166,7 @@
+@@ -4166,7 +4180,7 @@
    "phoneAlwaysAllowOff": "Off",
    "phoneAlwaysAllowCount": "{count} apps allowed",
    "phoneAlwaysAllowSwitchHint": "Send content to the apps you pick without asking",
@@ -13220,7 +13236,7 @@ index accba9a6f..b6472a84e 100644
    "phoneAlwaysAllowConfirm": "Turn on",
    "phoneAlwaysAllowAdd": "Add app",
    "phoneAlwaysAllowEmpty": "No apps allowed yet",
-@@ -4176,11 +4176,11 @@
+@@ -4176,11 +4190,11 @@
    "phoneDndHiddenScreen": "Works on a hidden screen",
    "phoneNotReadyYet": "Not ready yet",
    "phoneActionFailedLater": "Couldn’t complete. Try again later.",
@@ -13236,7 +13252,7 @@ index accba9a6f..b6472a84e 100644
    "phoneDndSubtitle": "Works on a hidden screen while you use your phone",
    "phoneDndUnsupported": "This phone needs Android 14 or later to use this feature.",
    "phoneDndRequirements": "Requirements",
-@@ -4206,33 +4206,33 @@
+@@ -4206,33 +4220,33 @@
    "phoneDndStateDisconnected": "Not connected",
    "phoneDndStateNotPaired": "Not paired",
    "phoneDndShizukuViaSui": "On this phone the Shizuku interface comes from Sui. Use Sui instead.",
@@ -13282,7 +13298,7 @@ index accba9a6f..b6472a84e 100644
    "phoneDndStartPairing": "Start pairing",
    "phoneDndPairingNotificationSent": "Notification sent. Get the code in “Wireless debugging”.",
    "phoneDndManualEntry": "Enter manually",
-@@ -4259,7 +4259,7 @@
+@@ -4259,7 +4273,7 @@
    "phoneEnabled": "On",
    "phoneDisabled": "Off",
    "phoneOpenAccessibilityFailed": "Can’t open settings. Find DSH in Settings → Accessibility.",
@@ -13291,7 +13307,7 @@ index accba9a6f..b6472a84e 100644
    "phoneStopFailed": "Couldn’t stop. Tap “Stop” on the floating bar or notification.",
    "phoneControlTitle": "Phone control",
    "phoneControlSubtitle": "Reads the screen and taps for you. Stop anytime.",
-@@ -4271,7 +4271,7 @@
+@@ -4271,7 +4285,7 @@
    "phoneDndChangeChannel": "Change connection",
    "phoneDndPairingHelp": "Pairing help / manual entry",
    "phoneDndConnectHelp": "Cannot connect?",
@@ -13300,7 +13316,7 @@ index accba9a6f..b6472a84e 100644
    "phoneControlKeepAliveHint": "Prevent Android from turning off accessibility",
    "phoneControlReadingEllipsis": "Reading…",
    "phoneControlNotReady": "Not ready",
-@@ -4316,17 +4316,17 @@
+@@ -4316,17 +4330,17 @@
    "phoneControlTapType": "Tap and type for you",
    "phoneControlSensitiveHint": "Asks before sending or buying. Never pays.",
    "phoneDisclosureWhatTitle": "What it reads",
@@ -13324,7 +13340,7 @@ index accba9a6f..b6472a84e 100644
    "phoneDisclosureRestartNote": "The engine will restart, interrupting any reply in progress",
    "phoneDisclosureNotNow": "Not now",
    "phoneDisclosureAgreeEnable": "Agree",
-@@ -4338,17 +4338,17 @@
+@@ -4338,17 +4352,17 @@
    "phoneRestrictedOpenAccessibility": "Turn on accessibility",
    "phoneRestrictedOverlay": "Floating window",
    "phoneRestrictedOpenOverlay": "Turn on floating window",
@@ -13350,7 +13366,7 @@ index accba9a6f..b6472a84e 100644
    "phoneRestrictedHuaweiNote": "If “Restricted setting” appears in Accessibility, follow the “Stock / Other” steps.",
    "phoneRestrictedTitle": "Allow restricted settings",
    "phoneRestrictedSteps": "Steps",
-@@ -4356,7 +4356,7 @@
+@@ -4356,7 +4370,7 @@
    "phoneRestrictedOpenInfo": "Open app info",
    "phoneRestrictedOpenOverlayFailed": "Can’t open floating window settings. Search for “Floating window” in Settings.",
    "phoneRestrictedOpenAccessibilityFailed": "Can’t open accessibility settings. Search for “Accessibility” in Settings.",
@@ -13359,7 +13375,7 @@ index accba9a6f..b6472a84e 100644
    "phoneRestrictedAppInfo": "App info",
    "phoneRestrictedPermissionsManager": "Permission manager",
    "phoneRestrictedBatterySaver": "Battery saver",
-@@ -4381,7 +4381,7 @@
+@@ -4381,7 +4395,7 @@
    "phoneFailureKilledHint": "Likely low memory or battery restrictions",
    "phoneFailureLaunch": "Local runtime couldn’t start",
    "phoneFailureLaunchHint": "Check the logs, or connect to a remote host to continue",
@@ -13368,7 +13384,7 @@ index accba9a6f..b6472a84e 100644
    "phoneFailureRetryWithTawcroot": "Start with tawcroot",
    "phoneFailureNoSpaceHint": "Free up some space and try again",
    "phoneFailureStartup": "DSH couldn’t start",
-@@ -4395,7 +4395,7 @@
+@@ -4395,7 +4409,7 @@
    "phoneFailureEnvironment": "Environment variables",
    "phoneSafeMoveAsideTitle": "Move these files aside first?",
    "phoneSafeMoveAsideIntro": "They affect all configurations, including Safe mode:",
@@ -13377,7 +13393,7 @@ index accba9a6f..b6472a84e 100644
    "phoneSafeStartDirectly": "Start directly",
    "phoneSafeMoveAsideStart": "Move and start",
    "phoneSafeNoRestoreNeeded": "Configuration matches the last working version. No restore needed.",
-@@ -4404,13 +4404,13 @@
+@@ -4404,13 +4418,13 @@
    "phoneSafeRestoreStart": "Restore and start",
    "phoneSafeRestoredStarting": "Restored the last working configuration. Starting…",
    "phoneSafeRestoreFailed": "Couldn’t restore",
@@ -13395,7 +13411,7 @@ index accba9a6f..b6472a84e 100644
    "phoneSafeLeave": "Return to normal mode",
    "phoneSafeMovePatch": "Move patch aside",
    "phoneSafeMoveFiles": "Move files aside",
-@@ -4468,8 +4468,8 @@
+@@ -4468,8 +4482,8 @@
    "phonePluginQuoteSeparator": "”, “",
    "phoneEngineRunningAt": "Running · {address}",
    "phoneEngineSafeAt": "Safe mode · {address}",
@@ -13406,7 +13422,7 @@ index accba9a6f..b6472a84e 100644
    "phoneResetDeletesChatsWorkspaces": "chats and workspaces",
    "phoneResetBodyChatsWorkspaces": "This will delete chats and workspaces, then reinstall the runtime.",
    "phoneResetDeletesWithPlugins": "chats, workspaces, plugins and settings",
-@@ -4482,31 +4482,31 @@
+@@ -4482,31 +4496,31 @@
    "phoneControlEnabledRestarting": "On · Restarting the engine",
    "phoneControlDisabledRestarting": "Off · Restarting the engine",
    "phoneControlEnabledPending": "On · Takes effect when the engine starts",
@@ -13448,7 +13464,7 @@ index accba9a6f..b6472a84e 100644
    "phoneLaunchTawcroot": "tawcroot",
    "phoneTawcLaunchFailed": "tawcroot failed to start",
    "phoneTawcUnsupported": "This start’s settings aren’t supported by tawcroot yet, compatible launch for now",
-@@ -4526,9 +4526,9 @@
+@@ -4526,9 +4540,9 @@
    "phoneLaunchExited": "Exit code {code}",
    "phoneDndManualConnect": "Connect by port",
    "phoneDndConnectPortLabel": "Connection port",
@@ -13460,7 +13476,7 @@ index accba9a6f..b6472a84e 100644
    "phonePreviewOpen": "View background screen",
    "phonePreviewTask": "Preview task {taskId}",
    "phonePreviewInUse": "Another task is being previewed",
-@@ -4536,18 +4536,18 @@
+@@ -4536,18 +4550,18 @@
    "phonePreviewUnavailable": "Preview is unavailable or the screen is protected",
    "phonePreviewWaiting": "Waiting for a new background frame",
    "phoneViewportTitle": "Background viewport",
@@ -13483,7 +13499,7 @@ index accba9a6f..b6472a84e 100644
    "phoneSelfCheckTitle": "Check phone control",
    "phoneOperatorModelTitle": "Fast phone control",
    "phoneOperatorModelHint": "Pick a fast model to decide each phone step (lowest thinking) while your chat model sets the goal.\n\nIf your chat model is already fast, leaving this off is quicker.",
-@@ -4559,24 +4559,24 @@
+@@ -4559,24 +4573,24 @@
    "phoneSelfCheckPartial": "Partial check — only observed items have results",
    "phoneTraceSelfCheckScope": "Reads the current screen locally 3 times and verifies each saved timing record by reading it back (no model called). Independent of the background self-check above.",
    "phoneTraceSelfCheckTiming": "T spans from batch start to actual read completion (excluding save/readback); Σ is the sum of the 3 read intervals; R = T − Σ.\n\nThe sum check passes only when intervals are complete, ordered, and R ≥ 0. Measured 0 ms stays zero; non-zero is checked separately.",
@@ -13515,7 +13531,7 @@ index accba9a6f..b6472a84e 100644
    "phoneTaskWaiting": "Task {taskId} · Waiting for resources",
    "phoneTaskWaitingApp": "Waiting for app {packageName} · {seconds} seconds elapsed.",
    "phoneTaskWaitingUnknown": "Waiting for the interface (app identity unconfirmed) · {seconds} seconds elapsed.",
-@@ -4585,10 +4585,10 @@
+@@ -4585,10 +4599,10 @@
    "phoneTaskBackgroundResource": "the background screen",
    "phoneInterruptionTitle": "Previous phone tasks did not confirm completion",
    "phoneInterruptionLoading": "Reading interrupted task records…",
@@ -13528,7 +13544,7 @@ index accba9a6f..b6472a84e 100644
    "phoneInterruptionAcknowledge": "I checked the interruption notice",
    "phoneInterruptionRetry": "Retry saving or reading",
    "phoneInterruptionActionFailed": "Task records are not confirmed yet. Please retry.",
-@@ -4596,11 +4596,11 @@
+@@ -4596,11 +4610,11 @@
    "phoneAutoDismissTitle": "Close pop-ups automatically",
    "phoneAutoDismissSummary": "Auto-taps buttons like “Skip”, “Not now”, or “Got it” while waiting for pages—no model call needed.",
    "phoneLocalOcrUnknown": "This setting could not be read. Refresh and try again.",
@@ -13544,7 +13560,7 @@ index accba9a6f..b6472a84e 100644
    "phoneBackgroundParallelChoice": "{limit} background task slots",
    "phoneBackgroundParallelOff": "The background channel is off. Saving this preference does not turn it on.",
    "phoneBackgroundParallelUnsupported": "Background operation is unavailable on this device.",
-@@ -4612,46 +4612,46 @@
+@@ -4612,46 +4626,46 @@
    "phoneSkillBundleUnknown": "The save result is not confirmed. Files may already have been written. Do not save again.",
    "phoneSkillBundleRevision": "Route revision: {revision}",
    "phoneSkillReplayReview": "Review phone route",
@@ -13608,7 +13624,7 @@ index accba9a6f..b6472a84e 100644
    "phoneKeepRestoring": "Reconnecting",
    "phoneKeepWaiting": "Waiting for the channel",
    "phoneKeepWaitingService": "Waiting for the service to run",
-@@ -4788,13 +4788,13 @@
+@@ -4788,13 +4802,13 @@
    "phoneModeAuto": "Fully automatic",
    "phoneModeAutoHint": "Never asks, never interrupts",
    "phoneModeAutoNoteTitle": "These stay with you",
@@ -13624,7 +13640,7 @@ index accba9a6f..b6472a84e 100644
    "phoneYoursDenyList": "Apps set to Hands off in App rules, banking and payment by default",
    "phoneUnlockTitle": "Lift limits",
    "phoneUnlockSubtitle": "Let AI do what’s yours by default",
-@@ -4802,8 +4802,8 @@
+@@ -4802,8 +4816,8 @@
    "phoneUnlockSystemHint": "Permissions, installers, security center, notifications",
    "phoneUnlockSecrets": "Passwords and codes",
    "phoneUnlockSecretsHint": "Fill in passwords, verification and payment codes",
@@ -13635,7 +13651,7 @@ index accba9a6f..b6472a84e 100644
    "phoneUnlockBusy": "Can’t turn on while a task is running",
    "phoneUnlockFootnote": "Once on, the consequences are yours. Turn on only when needed, and off when done.",
    "phoneUnlockBanks": "Banking and payment apps",
-@@ -4813,7 +4813,7 @@
+@@ -4813,7 +4827,7 @@
    "phoneUnlockedBadge": "Limits lifted",
    "phoneUnlockConfirmSystemTitle": "Let AI operate system settings?",
    "phoneUnlockConfirmSecretsTitle": "Let AI fill in passwords and codes?",
@@ -13644,7 +13660,7 @@ index accba9a6f..b6472a84e 100644
    "phoneUnlockCanTitle": "Once on, AI can",
    "phoneUnlockRiskTitle": "What could go wrong",
    "phoneUnlockDisclaimerTitle": "Disclaimer",
-@@ -4827,13 +4827,13 @@
+@@ -4827,13 +4841,13 @@
    "phoneUnlockSecretsCan3": "The action log shows •••• and never what was typed",
    "phoneUnlockSecretsRisk1": "Malicious instructions could lead AI to enter a code somewhere else, letting someone into your account",
    "phoneUnlockSecretsRisk2": "It could complete a payment or transfer you didn’t intend",
@@ -13662,7 +13678,7 @@ index accba9a6f..b6472a84e 100644
    "phoneUnlockDisclaimer4": "Turn it on only when you need it, and off when you’re done.",
    "phoneUnlockDisclaimer5": "We advise against turning it on for a device that holds payment or banking details.",
    "phoneUnlockHold": "I understand the risks, turn on",
-@@ -4980,10 +4980,10 @@
+@@ -4980,10 +4994,10 @@
    "pluginsSettingUnavailable": "This host doesn’t have this setting",
    "pluginsSettingsReadOnly": "This host’s settings are read-only",
    "pluginsImportLocal": "Import from local file",
@@ -13677,7 +13693,7 @@ index accba9a6f..b6472a84e 100644
    "pluginsImportLocalOnly": "Can only import to this phone",
    "pluginsReplaceSkill": "Replace skill with the same name",
    "pluginsReplaceContent": "Replace existing content",
-@@ -4996,7 +4996,7 @@
+@@ -4996,7 +5010,7 @@
    "pluginsWriteFailed": "Couldn’t write",
    "pluginsHostUnreachable": "Can’t reach the host",
    "pluginsFileWriteFailed": "Couldn’t write the file",
@@ -13686,7 +13702,7 @@ index accba9a6f..b6472a84e 100644
    "pluginsGistTokenInvalid": "GitHub token is invalid or lacks Gist permission",
    "pluginsGistCreateHttpFailed": "Couldn’t create Gist (HTTP {status})",
    "pluginsGistCreateFailed": "Couldn’t create Gist",
-@@ -5008,7 +5008,7 @@
+@@ -5008,7 +5022,7 @@
    "pluginsListReadFailed": "Couldn’t read the plugin list",
    "pluginsReadingPlugins": "Reading plugins…",
    "pluginsDshOfficial": "DSH official",
@@ -13695,7 +13711,7 @@ index accba9a6f..b6472a84e 100644
    "pluginsOfficial": "Official",
    "pluginsNoThirdParty": "No third-party plugins yet",
    "pluginsPluginsDescription": "Add tools, memory, and models to DSH",
-@@ -5034,16 +5034,16 @@
+@@ -5034,16 +5048,16 @@
    "pluginsInstallCancelled": "Installation cancelled",
    "pluginsInstallFailureNamed": "“{name}” {reason}",
    "pluginsRestartRequired": "Engine restart needed",
@@ -13715,7 +13731,7 @@ index accba9a6f..b6472a84e 100644
    "pluginsThisHost": "This host",
    "pluginsUninstall": "Uninstall",
    "pluginsUninstalledNamed": "Uninstalled “{title}”",
-@@ -5166,15 +5166,15 @@
+@@ -5166,15 +5180,15 @@
    "pluginsNotificationsBlocked": "Blocked by system",
    "pluginsTurnedOn": "On",
    "pluginsNotifications": "Notifications",
@@ -13736,7 +13752,7 @@ index accba9a6f..b6472a84e 100644
    "pluginsAllowNotifications": "Allow notifications",
    "pluginsNotificationsAndBanners": "System notifications and top banners",
    "pluginsAlerts": "Alerts",
-@@ -5227,7 +5227,7 @@
+@@ -5227,7 +5241,7 @@
    "pluginsEngineRestartToApply": "Restart the engine to apply",
    "pluginsRemoteRestartToApply": "Restart DSH on {host} to apply",
    "pluginsImportedCount": "{count, plural, =1{Imported 1 item} other{Imported {count} items}}",
@@ -13745,7 +13761,7 @@ index accba9a6f..b6472a84e 100644
    "pluginsSharePlugin": "Share plugin",
    "pluginsPluginCount": "{count, plural, =1{1 plugin} other{{count} plugins}}",
    "pluginsSettingsCount": "{count, plural, =1{1 setting} other{{count} settings}}",
-@@ -5244,7 +5244,7 @@
+@@ -5244,7 +5258,7 @@
    "pluginsShareDamaged": "This share code is incomplete or damaged",
    "pluginsShareFileReadFailed": "Couldn’t read this file",
    "pluginsShareOpenFailed": "Couldn’t open this share code",
@@ -13754,7 +13770,7 @@ index accba9a6f..b6472a84e 100644
    "pluginsShareSheetOpenFailed": "Couldn’t open sharing",
    "pluginsSavePermissionDenied": "Couldn’t save without storage permission",
    "pluginsQrCode": "QR code",
-@@ -5256,8 +5256,8 @@
+@@ -5256,8 +5270,8 @@
    "pluginsGistPermissionNeeded": "Gist permission required",
    "pluginsGenerateGistLink": "Create Gist link",
    "pluginsShareQrCode": "Share code QR code",
@@ -13765,7 +13781,7 @@ index accba9a6f..b6472a84e 100644
    "pluginsUninstalledRestartLocal": "Uninstalled “{title}”. Restart the engine to finish removing it.",
    "pluginsUninstalledRestartRemote": "Uninstalled “{title}”. Restart DSH on {host} to finish removing it.",
    "pluginsEnableFailed": "Couldn’t enable",
-@@ -5266,11 +5266,11 @@
+@@ -5266,11 +5280,11 @@
    "pluginsEnabledRestartRemote": "Enabled. Restart DSH on {host} to apply.",
    "pluginsDisabledRestartLocal": "Disabled. Restart the engine to apply.",
    "pluginsDisabledRestartRemote": "Disabled. Restart DSH on {host} to apply.",
@@ -13782,7 +13798,7 @@ index accba9a6f..b6472a84e 100644
    "pluginsSelectedQrCount": "{count, plural, =1{1 item selected} other{{count} items selected}} · QR code available",
    "pluginsSelectedFileCount": "{count, plural, =1{1 item selected} other{{count} items selected}} · Share as a file",
    "pluginsListSeparator": ", ",
-@@ -5314,7 +5314,7 @@
+@@ -5314,7 +5328,7 @@
    "plugslotsPanelOffline": "Can't reach the plugin",
    "plugslotsIssueTooMany": "Up to {max}; the rest are hidden",
    "plugslotsIssueTrimmed": "Over {max} characters; shortened",
@@ -13791,7 +13807,7 @@ index accba9a6f..b6472a84e 100644
    "plugslotsIssueNewerProtocol": "Needs a newer app",
    "plugslotsIssueUnknownIcon": "Unknown icon; using the default",
    "plugslotsIssueUnknownEffect": "Unsupported effect \"{name}\"",
-@@ -5505,7 +5505,7 @@
+@@ -5505,7 +5519,7 @@
    "remoteErrConnectionReplaced": "Remote connection was replaced",
    "remoteErrHostRejected": "Host declined the connection",
    "remoteErrHostNotOwned": "Host isn’t in your DSH Remote account",
@@ -13800,7 +13816,7 @@ index accba9a6f..b6472a84e 100644
    "remoteErrVersionIncompatible": "Update DSH or the remote plugin on the host",
    "remoteErrSignInTimeout": "Sign-in timed out",
    "remoteSignInCancelled": "Sign-in cancelled",
-@@ -5925,58 +5925,58 @@
+@@ -5925,58 +5939,58 @@
    "remoteCompactHistoryHint": "Trims tool details in older messages while keeping live replies and approvals intact.\n\nApplies after switching hosts or restarting the app; older hosts still send full history.",
    "searchKwRemoteCompactHistory": "compact slim lite history tools transfer bandwidth remote",
    "remotePairEntry": "Pair a computer by scanning",
@@ -13880,7 +13896,7 @@ index accba9a6f..b6472a84e 100644
    "stateWorkspaceFilesHint": "Files uploaded to the current workspace:",
    "stateRemoteUploadNameInvalid": "The host rejected the filename. Shorten it or remove special characters and try again.",
    "stateRemoteUploadWorkspaceUnavailable": "This chat has no writable working directory",
-@@ -6007,15 +6007,15 @@
+@@ -6007,15 +6021,15 @@
    "riskAllowForChatBody": "Commands and changes in this chat run without asking. Turn it off above the message box anytime.",
    "riskAllowForChatAction": "Allow all",
    "riskPetOverlayTitle": "Show over other apps?",
@@ -13901,7 +13917,7 @@ index accba9a6f..b6472a84e 100644
    "askAiQuestionPhoneControl": "How does phone control work, and what are the risks?",
    "askAiQuestionPhoneAlways": "What changes with “Always skip confirmation” in phone control, and how is it riskier than asking each time?",
    "askAiQuestionAppRules": "What is the app list in phone control for, and what are the risks of allowing banking and payment apps?",
-@@ -6485,7 +6485,7 @@
+@@ -6485,7 +6499,7 @@
    "shellJsonStringNewline": "Strings can’t contain literal line breaks",
    "shellJsonControlCharacter": "String contains a control character",
    "shellJsonBadNumber": "Invalid number format",
@@ -13910,7 +13926,7 @@ index accba9a6f..b6472a84e 100644
    "shellSkillInstallDirectory": "1. Create the target folder `$DSH_HOME/skills/{skill}/` if needed (or `~/.dsh/skills/{skill}/` if DSH_HOME isn’t set).",
    "shellSkillInstallFiles": "2. Write each file below at its given relative path, keeping the contents exactly as provided.",
    "shellSkillInstallConfirm": "4. Tell me when it’s installed.",
-@@ -6632,8 +6632,8 @@
+@@ -6632,8 +6646,8 @@
    "speechCallVisualMono": "Line",
    "speechCallVisualGlass": "Orb",
    "speechInsecure": "Service URL isn't HTTPS—won't send your key.",
@@ -13921,7 +13937,7 @@ index accba9a6f..b6472a84e 100644
    "starPromptPlea": "Pretty please~ It really matters!!",
    "starPromptBody2": "Looks like you like it here! A Star takes a few seconds, helps more people find DSH Go, and keeps this little whale going!",
    "starPromptPlea2": "Just one star from you~",
-@@ -6646,9 +6646,9 @@
+@@ -6646,19 +6660,22 @@
    "starPromptStar": "Star it on GitHub",
    "starPromptDone": "Already starred",
    "starPromptLater": "Maybe later",
@@ -13934,7 +13950,12 @@ index accba9a6f..b6472a84e 100644
    "starMonthPlea": "Over 35,000 people have starred it already — yours is the one missing⁠~ Help make AI for everyone!",
    "hubStartPage": "Start page",
    "hubChatSuggestions": "Chat suggestions",
-@@ -6658,7 +6658,7 @@
+   "hubChatSuggestionsHint": "Show chat suggestions on the start page",
+   "searchKwChatSuggestions": "start page,empty page,new chat,chat suggestions,suggestion cards",
++  "hubStripGlyphAlways": "Always show the capsule status glyph",
++  "hubStripGlyphAlwaysHint": "Show the status glyph even when the pet stands on the activity capsule; off lets the pet take its place.",
++  "searchKwStripGlyph": "capsule,status glyph,activity strip,pet",
+   "phoneStartupFailureStopping": "Startup failed; stopping",
    "phoneStartupFailureStoppingDetail": "Startup failed; stopping. {reason}",
    "phoneStartupTokenTimeout": "Startup timed out (no startup token after 180 seconds). Check the logs.",
    "phoneStartupPortNotReady": "Startup token received, but the local service port isn't ready. Check the logs.",
@@ -13943,7 +13964,7 @@ index accba9a6f..b6472a84e 100644
    "stateStoragePermission": "No storage permission to save to Downloads",
    "stateDiagnosticsStorageFull": "Not enough storage to create the diagnostics bundle",
    "stateDiagnosticsExportFailed": "Couldn’t export diagnostics bundle",
-@@ -7439,7 +7439,7 @@
+@@ -7439,7 +7456,7 @@
    "tavernStorybookShare": "Share the image",
    "tavernStorybookEarlier": "{count, plural, =1{1 earlier line is} other{{count} earlier lines are}} left out of the image; export the e-book for all of it.",
    "tavernStorybookEarlierShort": "… {count, plural, =1{1 line} other{{count} lines}} before this …",
@@ -13952,7 +13973,7 @@ index accba9a6f..b6472a84e 100644
    "tavernStorybookContents": "Contents",
    "tavernStorybookChapter": "Chapter {n}",
    "tavernStorybookSaved": "Saved to photos",
-@@ -8265,8 +8265,8 @@
+@@ -8265,8 +8282,8 @@
    "tavernScriptSourcePreset": "Preset",
    "tavernScriptSourceCard": "Card",
    "tavernChatScriptsSkipped": "{count, plural, =1{A script didn't run} other{{count} scripts didn't run}}",
@@ -13963,7 +13984,7 @@ index accba9a6f..b6472a84e 100644
    "updateAutoCheckDaily": "Once a day",
    "updateTileDownloading": "Downloading",
    "updateTileDownloadingPercent": "Downloading {percent}%",
-@@ -8292,13 +8292,13 @@
+@@ -8292,13 +8309,13 @@
    "updateFreeSpaceRetry": "Free up space and try again.",
    "updateSpaceRequired": "About {size} of free space needed. Free up space and try again.",
    "updateSettingsOpenFailed": "Couldn’t open system settings",
@@ -13979,7 +14000,7 @@ index accba9a6f..b6472a84e 100644
    "updateWrongPackage": "This isn’t a DSH package",
    "updateWrongPackageMessage": "The wrong file was downloaded and deleted. Try again later.",
    "updateDowngradeBlocked": "Can’t install an older version",
-@@ -8308,7 +8308,7 @@
+@@ -8308,7 +8325,7 @@
    "updatePackageCorrupt": "Package is damaged",
    "updatePackageCorruptMessage": "It was deleted. Download it again.",
    "updateInstallBlocked": "Installation blocked",
@@ -13988,7 +14009,7 @@ index accba9a6f..b6472a84e 100644
    "updateInstallIncomplete": "Installation incomplete",
    "updateInstallIncompleteMessage": "Try again, or download from the release page.",
    "updateBrowserOpenFailed": "Couldn’t open your browser. Visit {host}{path} manually.",
-@@ -8317,7 +8317,7 @@
+@@ -8317,7 +8334,7 @@
    "updateNewVersionFound": "New version available",
    "updateReleaseNotes": "What’s new",
    "updateNoReleaseNotes": "No release notes for this version.",
@@ -13997,7 +14018,7 @@ index accba9a6f..b6472a84e 100644
    "updateNoCompatiblePackage": "No package for this phone",
    "updateDownloading": "Downloading",
    "updateDownloadSource": "Via {source}",
-@@ -8328,7 +8328,7 @@
+@@ -8328,7 +8345,7 @@
    "updateConfirmInstallNote": "Confirm installation in the system prompt",
    "updatePackageDownloaded": "Package downloaded",
    "updateReadyToInstall": "Verified and ready to install.",
@@ -14006,7 +14027,7 @@ index accba9a6f..b6472a84e 100644
    "updateAllowInstallMessage": "Turn on “Install unknown apps” in system settings. Installation resumes when you return.",
    "updateOpenReleasePage": "Open release page",
    "updateUpdateNow": "Update now",
-@@ -8337,7 +8337,7 @@
+@@ -8337,7 +8354,7 @@
    "updateSystemInstallerFailed": "Couldn't open the system installer",
    "updateExportApk": "Save the package",
    "updateExportApkTitle": "Save the package?",
@@ -14015,7 +14036,7 @@ index accba9a6f..b6472a84e 100644
    "updateExportApkDone": "Saved to Downloads/{path}",
    "updateExportApkFailed": "Couldn't save the package",
    "updateStarProject": "Star it",
-@@ -8350,15 +8350,15 @@
+@@ -8350,15 +8367,15 @@
    "updateNoPackage": "No package for this release yet. Check the release page.",
    "updateDownloadingPercent": "Downloading {percent}%",
    "usageStatsTitle": "Send anonymous usage stats",
@@ -14037,7 +14058,7 @@ index accba9a6f..b6472a84e 100644
    "viewArtifactSaved": "Saved to {value}",
    "viewDownloadFolder": "Downloads/",
    "viewArtifactNoPreview": "Can’t preview",
-@@ -8398,7 +8398,7 @@
+@@ -8398,7 +8415,7 @@
    "viewBalanceChecking": "Checking balance…",
    "viewBalanceCheckFailed": "Can’t check balance right now",
    "viewBalanceNoAlert": "Off",
@@ -14046,7 +14067,7 @@ index accba9a6f..b6472a84e 100644
    "viewBalanceTurnOff": "Turn off",
    "viewBalanceBelow": "Below {value}",
    "viewBalanceAlert": "Low balance alert",
-@@ -8418,7 +8418,7 @@
+@@ -8418,7 +8435,7 @@
    "viewChartLine": "Line chart",
    "viewChartDonut": "Donut chart",
    "viewUiResendMessage": "The previous dsh-ui view couldn’t be displayed: {value}. Fix it and resend.",
@@ -14055,7 +14076,7 @@ index accba9a6f..b6472a84e 100644
    "viewUiEmptyCode": "Code block is empty",
    "viewUiInvalidJson": "Invalid JSON ({message})",
    "viewUiJsonRepaired": "Comments or trailing commas ignored",
-@@ -8429,10 +8429,10 @@
+@@ -8429,10 +8446,10 @@
    "viewUiAvailableTypes": "{first}; available: {second}",
    "viewUiExpectedChildren": "Expected an array of 1 to {limit} components",
    "viewUiHiddenItems": "Truncated: {count, plural, =1{1 more item hidden} other{{count} more items hidden}}",
@@ -14069,7 +14090,7 @@ index accba9a6f..b6472a84e 100644
    "viewUiTextTruncated": "Truncated: text too long",
    "viewUiExpectedFinite": "Expected a finite number",
    "viewUiYes": "Yes",
-@@ -8441,37 +8441,37 @@
+@@ -8441,37 +8458,37 @@
    "viewUiUnknownTone": "Unknown tone {value}, ignored; available: good, warn, bad",
    "viewUiUnknownChart": "Unknown chart {value}, drawn as bars; available: bar, hbar, line, donut",
    "viewUiExpectedCategories": "Expected a non-empty array of labels",
@@ -14114,7 +14135,7 @@ index accba9a6f..b6472a84e 100644
    "viewUiFirstOptions": "Truncated: showing only the first {limit, plural, =1{1 option} other{{limit} options}}",
    "viewUiDuplicateLabel": "Duplicate label {value}; skipped",
    "viewUiNoOptions": "No usable options",
-@@ -8525,7 +8525,7 @@
+@@ -8525,7 +8542,7 @@
    "viewTipTitleDetails": "Tap the chat title for changes, files and a terminal",
    "viewTipContextRing": "The ring by Send shows context use — tap it for details",
    "viewTipDrawerMenu": "Long-press a chat in the sidebar to pin, rename or archive it",
@@ -14123,7 +14144,7 @@ index accba9a6f..b6472a84e 100644
    "viewTipSettingsSearch": "Long-press Settings in the sidebar to search settings",
    "viewTipQuickPanel": "Swipe left on a chat to open the quick panel",
    "viewTipFolderNewChat": "Long-press a folder in the sidebar to start a chat inside it",
-@@ -8538,7 +8538,7 @@
+@@ -8538,7 +8555,7 @@
    "viewTipImageZoom": "In the image viewer, double-tap or pinch to zoom; long-press to save",
    "viewTipQueuedRecall": "A queued message can be pulled back into the composer to edit",
    "viewTipKeyboard": "With a keyboard: Ctrl+Enter sends, Esc twice stops",
@@ -14132,7 +14153,7 @@ index accba9a6f..b6472a84e 100644
    "viewTipShareSelect": "When sharing a chat, long-press and slide to pick several messages at once",
    "viewTipChartDrag": "Drag across a chart in a reply to read each point",
    "viewTipCopyPath": "Long-press a file in a changes card to copy its path",
-@@ -8604,11 +8604,11 @@
+@@ -8604,11 +8621,11 @@
    "viewModelEnterKey": "Enter API key",
    "viewModelAddProvider": "Add provider",
    "viewModelNone": "No models available",
@@ -14146,7 +14167,7 @@ index accba9a6f..b6472a84e 100644
    "viewContinueUser": "\n## User\n\n",
    "viewImageCount": "{count, plural, =1{1 image} other{{count} images}}",
    "viewContinueAttachments": "\n(Attachments: {value})\n",
-@@ -8624,11 +8624,11 @@
+@@ -8624,11 +8641,11 @@
    "viewShareNoPermission": "No storage permission. Couldn’t save.",
    "viewShareOpenFailed": "Couldn’t open share sheet",
    "viewShareLinkFailed": "Couldn’t create link. Try again later.",
@@ -14160,7 +14181,7 @@ index accba9a6f..b6472a84e 100644
    "viewShareWebHint": "Opens in any browser, even offline",
    "viewShareMarkdownHint": "Plain text, readable anywhere",
    "viewShareLinkHint": "End-to-end encrypted. The server can’t see your content.",
-@@ -8960,7 +8960,7 @@
+@@ -8960,7 +8977,7 @@
    "workshopAbout": "About",
    "workshopNoDescription": "The author didn't write a description.",
    "workshopSource": "Source",
@@ -14170,7 +14191,7 @@ index accba9a6f..b6472a84e 100644
    "workshopUpdateTo": "Update to {version}",
    "workshopInstalledWithdrawn": "The version you installed has been withdrawn. It still works; update if a newer version is listed, otherwise consider removing it.",
 diff --git a/app/lib/l10n/app_zh.arb b/app/lib/l10n/app_zh.arb
-index 758a82511..61732b89d 100644
+index 758a82511..497e47fe2 100644
 --- a/app/lib/l10n/app_zh.arb
 +++ b/app/lib/l10n/app_zh.arb
 @@ -3,8 +3,8 @@
@@ -14315,7 +14336,28 @@ index 758a82511..61732b89d 100644
    "@marketNeedsApp": {
      "placeholders": {
        "version": {
-@@ -7687,7 +7687,7 @@
+@@ -7639,6 +7639,20 @@
+   "performanceFrameCache": "帧缓存",
+   "performanceFrameCacheHint": "更顺滑，触摸响应略慢一点",
+   "searchKwRefreshRate": "刷新率 高刷 120Hz 90Hz 流畅",
++  "powerSaverGraceTitle": "宽限时间",
++  "powerSaverGraceHint": "任务结束后再占住 CPU 多久，给收尾、写盘、发通知留时间。选 0 秒就是任务一结束立刻放锁。",
++  "powerSaverGraceZero": "0 秒（任务结束立刻放锁）",
++  "powerSaverGraceSeconds": "{n} 秒",
++  "powerSaverGraceMinutes": "{n} 分钟",
++  "powerSaverLevelTitle": "省电等级",
++  "powerSaverLevelHint": "等级越高越省电，代价是深度休眠后恢复变慢。省电只影响「要不要占住 CPU」和探测频率，从不冻结或结束引擎。",
++  "powerSaverLevelOff": "关",
++  "powerSaverLevelSaver": "省电",
++  "powerSaverLevelMax": "极致省电",
++  "powerSaverLevelOffHint": "有任务时才占住 CPU，任务结束即放锁；守护进程 1 分钟探一次，状态刷新最快",
++  "powerSaverLevelSaverHint": "守护进程 5 分钟探一次、状态每 5 秒刷新一次，代价是深度休眠后恢复稍慢",
++  "powerSaverLevelMaxHint": "守护进程 10 分钟探一次、停预览、日志静默、状态 15 秒一刷；只有任务在跑才占 CPU",
++  "powerSaverGraceRowHint": "任务结束后再占住 CPU 多久，给收尾、写盘、发通知留时间",
+   "petActionSending": "正在发送…",
+   "petActionTargetChanged": "主机已变化，重新打开「问一句」；文字已保留",
+   "petActionSendFailed": "没能发出，文字已保留，请重试",
+@@ -7687,7 +7701,7 @@
    "phoneEngineReset": "重置运行环境",
    "phoneEngineResetHint": "删除对话和文件后重新解压",
    "phoneEngineResetTitle": "重置运行环境？",
@@ -14324,7 +14366,7 @@ index 758a82511..61732b89d 100644
    "phoneEngineKeepUiSkills": "保留界面配置和技能",
    "phoneEngineKeepPluginsSettings": "保留已装插件和设置",
    "phoneEngineDeleteReset": "删除并重置",
-@@ -7768,7 +7768,7 @@
+@@ -7768,7 +7782,7 @@
      }
    },
    "phoneAlwaysAllowSwitchHint": "不再询问就把内容发到你选的应用",
@@ -14333,7 +14375,7 @@ index 758a82511..61732b89d 100644
    "phoneAlwaysAllowConfirm": "确认开启",
    "phoneAlwaysAllowAdd": "添加应用",
    "phoneAlwaysAllowEmpty": "还没有允许的应用",
-@@ -7778,11 +7778,11 @@
+@@ -7778,11 +7792,11 @@
    "phoneDndHiddenScreen": "在看不见的屏幕上操作",
    "phoneNotReadyYet": "还没准备好",
    "phoneActionFailedLater": "没有成功，稍后再试",
@@ -14349,7 +14391,7 @@ index 758a82511..61732b89d 100644
    "phoneDndSubtitle": "在看不见的屏幕上操作，不耽误你用手机",
    "phoneDndUnsupported": "这台手机用不了：需要 Android 14 及以上。",
    "phoneDndRequirements": "使用条件",
-@@ -7808,33 +7808,33 @@
+@@ -7808,33 +7822,33 @@
    "phoneDndStateDisconnected": "未连接",
    "phoneDndStateNotPaired": "未配对",
    "phoneDndShizukuViaSui": "这台手机的 Shizuku 接口由 Sui 提供，请改用 Sui。",
@@ -14395,7 +14437,7 @@ index 758a82511..61732b89d 100644
    "phoneDndStartPairing": "开始配对",
    "phoneDndPairingNotificationSent": "通知已发出，去「无线调试」里拿配对码",
    "phoneDndManualEntry": "手动填写",
-@@ -7861,7 +7861,7 @@
+@@ -7861,7 +7875,7 @@
    "phoneEnabled": "已开启",
    "phoneDisabled": "已关闭",
    "phoneOpenAccessibilityFailed": "打不开系统设置，请到「设置 → 无障碍」里找到 DSH",
@@ -14404,7 +14446,7 @@ index 758a82511..61732b89d 100644
    "phoneStopFailed": "没能停止，可以点悬浮条或通知上的「停止」",
    "phoneControlTitle": "手机操控",
    "phoneControlSubtitle": "看屏幕、帮你点按，随时可以停",
-@@ -7873,7 +7873,7 @@
+@@ -7873,7 +7887,7 @@
    "phoneDndChangeChannel": "更换连接方式",
    "phoneDndPairingHelp": "配对帮助 / 手动填写",
    "phoneDndConnectHelp": "连接不上？",
@@ -14413,7 +14455,7 @@ index 758a82511..61732b89d 100644
    "phoneControlKeepAliveHint": "防止系统关掉无障碍",
    "phoneControlReadingEllipsis": "正在读取…",
    "phoneControlNotReady": "未就绪",
-@@ -7918,17 +7918,17 @@
+@@ -7918,17 +7932,17 @@
    "phoneControlTapType": "帮你点按、输入",
    "phoneControlSensitiveHint": "发送、下单前先问你，付款由你来",
    "phoneDisclosureWhatTitle": "读什么",
@@ -14437,7 +14479,7 @@ index 758a82511..61732b89d 100644
    "phoneDisclosureRestartNote": "开启后引擎会重启一次，进行中的回复会中断",
    "phoneDisclosureNotNow": "先不开",
    "phoneDisclosureAgreeEnable": "同意并开启",
-@@ -7940,17 +7940,17 @@
+@@ -7940,17 +7954,17 @@
    "phoneRestrictedOpenAccessibility": "去开无障碍",
    "phoneRestrictedOverlay": "悬浮窗",
    "phoneRestrictedOpenOverlay": "去开悬浮窗",
@@ -14463,7 +14505,7 @@ index 758a82511..61732b89d 100644
    "phoneRestrictedHuaweiNote": "如果在无障碍里看到「受限制的设置」提示，按「原生 / 其他」的步骤做。",
    "phoneRestrictedTitle": "允许受限制的设置",
    "phoneRestrictedSteps": "步骤",
-@@ -7958,7 +7958,7 @@
+@@ -7958,7 +7972,7 @@
    "phoneRestrictedOpenInfo": "打开应用信息",
    "phoneRestrictedOpenOverlayFailed": "打不开悬浮窗设置，请到「设置」里搜索「悬浮窗」",
    "phoneRestrictedOpenAccessibilityFailed": "打不开无障碍设置，请到「设置」里搜索「无障碍」",
@@ -14472,7 +14514,7 @@ index 758a82511..61732b89d 100644
    "phoneRestrictedAppInfo": "应用信息",
    "phoneRestrictedPermissionsManager": "权限管理",
    "phoneRestrictedBatterySaver": "省电策略",
-@@ -7983,7 +7983,7 @@
+@@ -7983,7 +7997,7 @@
    "phoneFailureKilledHint": "多半是内存不足或系统省电",
    "phoneFailureLaunch": "本机运行环境未能启动",
    "phoneFailureLaunchHint": "查看日志了解原因，或连接远程主机继续使用",
@@ -14481,7 +14523,7 @@ index 758a82511..61732b89d 100644
    "phoneFailureRetryWithTawcroot": "用 tawcroot 启动",
    "phoneFailureNoSpaceHint": "清理一些空间后重试",
    "phoneFailureStartup": "DSH 启动失败",
-@@ -7997,7 +7997,7 @@
+@@ -7997,7 +8011,7 @@
    "phoneFailureEnvironment": "环境变量",
    "phoneSafeMoveAsideTitle": "先移开这些文件？",
    "phoneSafeMoveAsideIntro": "它们对所有配置都生效，安全模式也会受影响：",
@@ -14490,7 +14532,7 @@ index 758a82511..61732b89d 100644
    "phoneSafeStartDirectly": "直接启动",
    "phoneSafeMoveAsideStart": "移开并启动",
    "phoneSafeNoRestoreNeeded": "配置和上次正常时一样，无需恢复",
-@@ -8006,13 +8006,13 @@
+@@ -8006,13 +8020,13 @@
    "phoneSafeRestoreStart": "恢复并启动",
    "phoneSafeRestoredStarting": "已恢复上次正常的配置，正在启动…",
    "phoneSafeRestoreFailed": "没能恢复",
@@ -14508,7 +14550,7 @@ index 758a82511..61732b89d 100644
    "phoneSafeLeave": "恢复正常模式",
    "phoneSafeMovePatch": "移开补丁",
    "phoneSafeMoveFiles": "移开文件",
-@@ -8134,7 +8134,7 @@
+@@ -8134,7 +8148,7 @@
        }
      }
    },
@@ -14517,7 +14559,7 @@ index 758a82511..61732b89d 100644
    "@phoneDndEnableWith": {
      "placeholders": {
        "mode": {
-@@ -8275,8 +8275,8 @@
+@@ -8275,8 +8289,8 @@
        }
      }
    },
@@ -14528,7 +14570,7 @@ index 758a82511..61732b89d 100644
    "phoneResetDeletesChatsWorkspaces": "对话和工作区",
    "phoneResetBodyChatsWorkspaces": "会删除对话和工作区，然后重新安装运行环境。",
    "phoneResetDeletesWithPlugins": "对话、工作区、插件和设置",
-@@ -8299,31 +8299,31 @@
+@@ -8299,31 +8313,31 @@
    "phoneControlEnabledRestarting": "已开启，引擎正在重启",
    "phoneControlDisabledRestarting": "已关闭，引擎正在重启",
    "phoneControlEnabledPending": "已开启，引擎启动后生效",
@@ -14570,7 +14612,7 @@ index 758a82511..61732b89d 100644
    "phoneLaunchTawcroot": "tawcroot",
    "phoneTawcLaunchFailed": "tawcroot 未启动成功",
    "phoneTawcUnsupported": "这次的启动参数 tawcroot 还不支持，暂用兼容启动",
-@@ -8350,9 +8350,9 @@
+@@ -8350,9 +8364,9 @@
    },
    "phoneDndManualConnect": "按端口连接",
    "phoneDndConnectPortLabel": "连接端口",
@@ -14582,7 +14624,7 @@ index 758a82511..61732b89d 100644
    "phonePreviewOpen": "查看后台屏",
    "phonePreviewTask": "预览任务 {taskId}",
    "@phonePreviewTask": {
-@@ -8367,11 +8367,11 @@
+@@ -8367,11 +8381,11 @@
    "phonePreviewUnavailable": "画面暂不可预览，或受到保护",
    "phonePreviewWaiting": "等待后台屏的新画面",
    "phoneViewportTitle": "后台视口",
@@ -14596,7 +14638,7 @@ index 758a82511..61732b89d 100644
    "phoneResumeTaskFailed": "暂时没能恢复，上一动作可能仍在收尾。",
    "phoneStoppedTask": "手机任务 {task} 已停止",
    "@phoneStoppedTask": {
-@@ -8382,7 +8382,7 @@
+@@ -8382,7 +8396,7 @@
      }
    },
    "phoneTaskDrainingHint": "正在等待上一动作退出并清理后台屏。",
@@ -14605,7 +14647,7 @@ index 758a82511..61732b89d 100644
    "phoneFinishingTask": "手机任务 {task} 正在收尾",
    "@phoneFinishingTask": {
      "placeholders": {
-@@ -8392,7 +8392,7 @@
+@@ -8392,7 +8406,7 @@
      }
    },
    "phoneCleanupRetry": "重试清理",
@@ -14614,7 +14656,7 @@ index 758a82511..61732b89d 100644
    "phoneSelfCheckTitle": "检查手机操控",
    "phoneOperatorModelTitle": "快速操控",
    "phoneOperatorModelHint": "选一个快模型专职拆解每步操作（思考开最低），主模型只定目标。\n\n若主模型本身够快，关掉反而更省时间。",
-@@ -8404,16 +8404,16 @@
+@@ -8404,16 +8418,16 @@
    "phoneSelfCheckPartial": "部分自检：仅已观察的项目有结果",
    "phoneTraceSelfCheckScope": "本机连读 3 次当前屏幕，并保存、回读各次计时记录（不调用模型），独立于上方后台自检报告。",
    "phoneTraceSelfCheckTiming": "T 为本轮读屏发起至执行结束的耗时（不含保存与回读）；Σ 为 3 次读屏区间之和；R = T − Σ。\n\n区间完整有序且 R ≥ 0 时加和通过；实测 0 毫秒保留原值，非零条件单独判断。",
@@ -14635,7 +14677,7 @@ index 758a82511..61732b89d 100644
    "@phoneSelfCheckRunState": {
      "placeholders": {
        "state": {
-@@ -8421,7 +8421,7 @@
+@@ -8421,7 +8435,7 @@
        }
      }
    },
@@ -14644,7 +14686,7 @@ index 758a82511..61732b89d 100644
    "@phoneSelfCheckStepState": {
      "placeholders": {
        "state": {
-@@ -8429,7 +8429,7 @@
+@@ -8429,7 +8443,7 @@
        }
      }
    },
@@ -14653,7 +14695,7 @@ index 758a82511..61732b89d 100644
    "@phoneSelfCheckStage": {
      "placeholders": {
        "stage": {
-@@ -8437,7 +8437,7 @@
+@@ -8437,7 +8451,7 @@
        }
      }
    },
@@ -14662,7 +14704,7 @@ index 758a82511..61732b89d 100644
    "@phoneSelfCheckReason": {
      "placeholders": {
        "reason": {
-@@ -8445,7 +8445,7 @@
+@@ -8445,7 +8459,7 @@
        }
      }
    },
@@ -14671,7 +14713,7 @@ index 758a82511..61732b89d 100644
    "phoneSelfCheckProfileChoice": "选择下次自检（不会改变下方报告）",
    "phoneSelfCheckProfile": "{profile, select, probe_b{输入接收探针（B）} target_c1{固定目标自检（C1）} target_c2{固定输入与画面自检（C2）} other{未知模式}}",
    "@phoneSelfCheckProfile": {
-@@ -8463,7 +8463,7 @@
+@@ -8463,7 +8477,7 @@
        }
      }
    },
@@ -14680,7 +14722,7 @@ index 758a82511..61732b89d 100644
    "phoneTaskWaiting": "任务 {taskId} · 等待资源",
    "@phoneTaskWaiting": {
      "placeholders": {
-@@ -8506,10 +8506,10 @@
+@@ -8506,10 +8520,10 @@
    "phoneTaskBackgroundResource": "后台屏",
    "phoneInterruptionTitle": "上次手机任务未确认结束",
    "phoneInterruptionLoading": "正在读取任务中断记录…",
@@ -14693,7 +14735,7 @@ index 758a82511..61732b89d 100644
    "@phoneInterruptionHint": {
      "placeholders": {
        "count": {
-@@ -8524,10 +8524,10 @@
+@@ -8524,10 +8538,10 @@
    "phoneAutoDismissTitle": "自动点掉弹窗",
    "phoneAutoDismissSummary": "等待页面时自动点掉「跳过」「以后再说」「我知道了」等弹窗，省去问模型。",
    "phoneLocalOcrUnknown": "暂时无法读取本机文字识别设置，请刷新后再试。",
@@ -14707,7 +14749,7 @@ index 758a82511..61732b89d 100644
    "@phoneBackgroundParallelStatus": {
      "placeholders": {
        "configured": {
-@@ -8541,7 +8541,7 @@
+@@ -8541,7 +8555,7 @@
        }
      }
    },
@@ -14716,7 +14758,7 @@ index 758a82511..61732b89d 100644
    "phoneBackgroundParallelChoice": "{limit} 个后台任务槽位",
    "@phoneBackgroundParallelChoice": {
      "placeholders": {
-@@ -8567,8 +8567,8 @@
+@@ -8567,8 +8581,8 @@
      }
    },
    "phoneSkillReplayReview": "核对手机路线",
@@ -14727,7 +14769,7 @@ index 758a82511..61732b89d 100644
    "phoneSkillReplayConfirm": "我已核对这条路线与本次选择的 App。",
    "phoneSkillReplayToComposer": "放入当前对话",
    "phoneSkillReplayStartText": "本机已选择并核对手机路线。请仅调用 mcp__phone__replay，参数 {request}。若不可用或被拒绝，交回用户/模型，不要改为普通动作重放。",
-@@ -8580,36 +8580,36 @@
+@@ -8580,36 +8594,36 @@
      }
    },
    "phoneSkillReplayQueue": "发送路线（排队）",
@@ -14776,7 +14818,7 @@ index 758a82511..61732b89d 100644
    "phoneKeepTitle": "{mode, select, shizuku{保持 Shizuku 通道} sui{保持 Sui 通道} root{保持 root 通道} adb{保持自连 ADB 通道} other{保持这个通道}}",
    "@phoneKeepTitle": {
      "placeholders": {
-@@ -8618,9 +8618,9 @@
+@@ -8618,9 +8632,9 @@
        }
      }
    },
@@ -14789,7 +14831,7 @@ index 758a82511..61732b89d 100644
    "phoneKeepRestoring": "正在重新连接",
    "phoneKeepWaiting": "等通道可用后再连",
    "phoneKeepWaitingService": "等所选服务运行后再连",
-@@ -9009,13 +9009,13 @@
+@@ -9009,13 +9023,13 @@
    "phoneModeAuto": "全程自动",
    "phoneModeAutoHint": "不再询问，全程免打扰",
    "phoneModeAutoNoteTitle": "这些仍由你来操作",
@@ -14805,7 +14847,7 @@ index 758a82511..61732b89d 100644
    "phoneYoursDenyList": "应用名单里「不碰」的 App，默认含银行、支付类",
    "phoneUnlockTitle": "解除限制",
    "phoneUnlockSubtitle": "让 AI 去做默认由你来做的事",
-@@ -9023,8 +9023,8 @@
+@@ -9023,8 +9037,8 @@
    "phoneUnlockSystemHint": "含权限页、安装器、安全中心、通知栏",
    "phoneUnlockSecrets": "密码和验证码",
    "phoneUnlockSecretsHint": "填写密码、验证码和支付密码",
@@ -14816,7 +14858,7 @@ index 758a82511..61732b89d 100644
    "phoneUnlockBusy": "任务进行中，结束后才能开启",
    "phoneUnlockFootnote": "开启后的后果由你承担。建议只在需要时开启，用完关闭。",
    "phoneUnlockBanks": "银行、支付类 App",
-@@ -9041,7 +9041,7 @@
+@@ -9041,7 +9055,7 @@
    "phoneUnlockedBadge": "已解除限制",
    "phoneUnlockConfirmSystemTitle": "允许 AI 操作系统设置？",
    "phoneUnlockConfirmSecretsTitle": "允许 AI 填写密码和验证码？",
@@ -14825,7 +14867,7 @@ index 758a82511..61732b89d 100644
    "phoneUnlockCanTitle": "开启后，AI 可以",
    "phoneUnlockRiskTitle": "可能出什么事",
    "phoneUnlockDisclaimerTitle": "免责声明",
-@@ -9055,13 +9055,13 @@
+@@ -9055,13 +9069,13 @@
    "phoneUnlockSecretsCan3": "操作记录里只显示 ••••，不记下填写的内容",
    "phoneUnlockSecretsRisk1": "恶意指令可能诱导 AI 把验证码填到别处，让他人登录你的账号",
    "phoneUnlockSecretsRisk2": "可能完成你并不想要的付款或转账",
@@ -14843,7 +14885,7 @@ index 758a82511..61732b89d 100644
    "phoneUnlockDisclaimer4": "建议只在需要时临时开启，用完关闭。",
    "phoneUnlockDisclaimer5": "不建议在存有支付或银行信息的设备上开启。",
    "phoneUnlockHold": "我了解风险，开启",
-@@ -9321,7 +9321,7 @@
+@@ -9321,7 +9335,7 @@
    "pluginsSettingUnavailable": "这台主机没有这项设置",
    "pluginsSettingsReadOnly": "这台主机的设置是只读的",
    "pluginsImportLocal": "从本地导入",
@@ -14852,7 +14894,7 @@ index 758a82511..61732b89d 100644
    "@pluginsImportLocalConfirm": {
      "placeholders": {
        "name": {
-@@ -9332,9 +9332,9 @@
+@@ -9332,9 +9346,9 @@
        }
      }
    },
@@ -14865,7 +14907,7 @@ index 758a82511..61732b89d 100644
    "pluginsImportLocalOnly": "只能导入到本机",
    "pluginsReplaceSkill": "替换同名技能",
    "pluginsReplaceContent": "替换现有内容",
-@@ -9347,7 +9347,7 @@
+@@ -9347,7 +9361,7 @@
    "pluginsWriteFailed": "没能写入",
    "pluginsHostUnreachable": "没能连上主机",
    "pluginsFileWriteFailed": "没能写入文件",
@@ -14874,7 +14916,7 @@ index 758a82511..61732b89d 100644
    "pluginsGistTokenInvalid": "GitHub 令牌无效或没有 Gist 权限",
    "pluginsGistCreateHttpFailed": "没能创建 Gist（HTTP {status}）",
    "@pluginsGistCreateHttpFailed": {
-@@ -9366,7 +9366,7 @@
+@@ -9366,7 +9380,7 @@
    "pluginsListReadFailed": "没能读取插件列表",
    "pluginsReadingPlugins": "正在读取插件…",
    "pluginsDshOfficial": "DSH 官方",
@@ -14883,7 +14925,7 @@ index 758a82511..61732b89d 100644
    "pluginsOfficial": "官方",
    "pluginsNoThirdParty": "还没装第三方插件",
    "pluginsPluginsDescription": "插件能给 DSH 加工具、记忆和模型",
-@@ -9454,7 +9454,7 @@
+@@ -9454,7 +9468,7 @@
      }
    },
    "pluginsRestartRequired": "需要重启引擎",
@@ -14892,7 +14934,7 @@ index 758a82511..61732b89d 100644
    "@pluginsRestartExplanation": {
      "placeholders": {
        "name": {
-@@ -9465,7 +9465,7 @@
+@@ -9465,7 +9479,7 @@
    "pluginsRestartEngine": "重启引擎",
    "pluginsAllowBuildScripts": "允许构建脚本？",
    "pluginsBuildScriptPackages": "下面这些包要在安装时运行脚本：",
@@ -14901,7 +14943,7 @@ index 758a82511..61732b89d 100644
    "@pluginsBuildScriptWarning": {
      "placeholders": {
        "host": {
-@@ -9491,7 +9491,7 @@
+@@ -9491,7 +9505,7 @@
        }
      }
    },
@@ -14910,7 +14952,7 @@ index 758a82511..61732b89d 100644
    "@pluginsUninstallExplanation": {
      "placeholders": {
        "host": {
-@@ -9785,19 +9785,19 @@
+@@ -9785,19 +9799,19 @@
    "pluginsNotificationsBlocked": "系统已关闭",
    "pluginsTurnedOn": "已开启",
    "pluginsNotifications": "通知",
@@ -14936,7 +14978,7 @@ index 758a82511..61732b89d 100644
    "pluginsTurnComplete": "一轮完成",
    "pluginsReplyPreview": "附带回复的开头",
    "pluginsErrorOrStopped": "出错或被停下",
-@@ -9881,7 +9881,7 @@
+@@ -9881,7 +9895,7 @@
        }
      }
    },
@@ -14945,7 +14987,7 @@ index 758a82511..61732b89d 100644
    "pluginsSharePlugin": "分享插件",
    "pluginsPluginCount": "{count} 个插件",
    "@pluginsPluginCount": {
-@@ -9933,7 +9933,7 @@
+@@ -9933,7 +9947,7 @@
    "pluginsShareDamaged": "这个分享码不完整或已损坏",
    "pluginsShareFileReadFailed": "没能读取这个文件",
    "pluginsShareOpenFailed": "没能打开这个分享码",
@@ -14954,7 +14996,7 @@ index 758a82511..61732b89d 100644
    "pluginsShareSheetOpenFailed": "没能打开分享",
    "pluginsSavePermissionDenied": "没有存储权限，没能保存",
    "pluginsQrCode": "二维码",
-@@ -9945,7 +9945,7 @@
+@@ -9945,7 +9959,7 @@
    "pluginsGistPermissionNeeded": "需要 gist 权限",
    "pluginsGenerateGistLink": "用 Gist 生成链接",
    "pluginsShareQrCode": "分享码二维码",
@@ -14963,7 +15005,7 @@ index 758a82511..61732b89d 100644
    "@pluginsUpdateCurrentWarning": {
      "placeholders": {
        "to": {
-@@ -9953,7 +9953,7 @@
+@@ -9953,7 +9967,7 @@
        }
      }
    },
@@ -14972,7 +15014,7 @@ index 758a82511..61732b89d 100644
    "@pluginsUpdateVersionWarning": {
      "placeholders": {
        "from": {
-@@ -10003,7 +10003,7 @@
+@@ -10003,7 +10017,7 @@
        }
      }
    },
@@ -14981,7 +15023,7 @@ index 758a82511..61732b89d 100644
    "@pluginsRelayCommandInstruction": {
      "placeholders": {
        "host": {
-@@ -10011,10 +10011,10 @@
+@@ -10011,10 +10025,10 @@
        }
      }
    },
@@ -14996,7 +15038,7 @@ index 758a82511..61732b89d 100644
    "pluginsSelectedQrCount": "已选 {count} 项 · 可生成二维码",
    "@pluginsSelectedQrCount": {
      "placeholders": {
-@@ -10189,7 +10189,7 @@
+@@ -10189,7 +10203,7 @@
        }
      }
    },
@@ -15005,7 +15047,7 @@ index 758a82511..61732b89d 100644
    "@plugslotsIssueNeedsApp": {
      "placeholders": {
        "version": {
-@@ -10692,7 +10692,7 @@
+@@ -10692,7 +10706,7 @@
    "remoteErrConnectionReplaced": "远程连接已被替换",
    "remoteErrHostRejected": "主机拒绝了连接",
    "remoteErrHostNotOwned": "主机不在你的 DSH Remote 账号下",
@@ -15014,7 +15056,7 @@ index 758a82511..61732b89d 100644
    "remoteErrVersionIncompatible": "主机上的 DSH 或远程插件需要更新",
    "remoteErrSignInTimeout": "登录超时",
    "remoteSignInCancelled": "已取消登录",
-@@ -11716,29 +11716,29 @@
+@@ -11716,29 +11730,29 @@
    "remoteCompactHistoryHint": "精简历史消息里的工具详情，实时回复和审批不受影响。\n\n切换主机或重启 App 后生效；旧版主机仍传完整历史。",
    "searchKwRemoteCompactHistory": "精简 简洁 历史 工具 传输 流量 远程 compact slim lite",
    "remotePairEntry": "扫码配对电脑",
@@ -15054,7 +15096,7 @@ index 758a82511..61732b89d 100644
    "remotePairNotThis": "不是这台，重新扫",
    "remotePairClaiming": "正在生成验证码…",
    "remotePairCodeTitle": "在电脑上输入这 8 位验证码",
-@@ -11750,8 +11750,8 @@
+@@ -11750,8 +11764,8 @@
        }
      }
    },
@@ -15065,7 +15107,7 @@ index 758a82511..61732b89d 100644
    "remotePairWaiting": "等电脑确认 · 剩余 {countdown}",
    "@remotePairWaiting": {
      "placeholders": {
-@@ -11771,7 +11771,7 @@
+@@ -11771,7 +11785,7 @@
      }
    },
    "remotePairFailedTitle": "没能配对",
@@ -15074,7 +15116,7 @@ index 758a82511..61732b89d 100644
    "@remotePairOtherServerBody": {
      "placeholders": {
        "server": {
-@@ -11781,15 +11781,15 @@
+@@ -11781,15 +11795,15 @@
    },
    "remotePairSwitchServer": "切换服务器并继续",
    "remotePairScanAgain": "重新扫码",
@@ -15096,7 +15138,7 @@ index 758a82511..61732b89d 100644
    "remotePairErrNetwork": "连不上 Remote 服务器，检查网络后重试",
    "remotePairErrFailed": "配对没有完成，请重新扫码",
    "remotePairSwitchFailedTitle": "已和 {name} 配对",
-@@ -11800,9 +11800,9 @@
+@@ -11800,9 +11814,9 @@
        }
      }
    },
@@ -15108,7 +15150,7 @@ index 758a82511..61732b89d 100644
    "stateWorkspaceFilesHint": "已上传到当前工作区的文件：",
    "stateRemoteUploadNameInvalid": "文件名不受主机支持，请去掉特殊字符或缩短后再试",
    "stateRemoteUploadWorkspaceUnavailable": "当前对话没有可写的工作目录",
-@@ -11833,12 +11833,12 @@
+@@ -11833,12 +11847,12 @@
    "riskAllowForChatBody": "这个对话之后的命令和改动都直接放行，可在输入框上方随时关闭。",
    "riskAllowForChatAction": "全部允许",
    "riskPetOverlayTitle": "显示在其他应用上层？",
@@ -15123,7 +15165,7 @@ index 758a82511..61732b89d 100644
    "@askAiAboutApp": {
      "placeholders": {
        "question": {
-@@ -11846,7 +11846,7 @@
+@@ -11846,7 +11860,7 @@
        }
      }
    },
@@ -15132,7 +15174,7 @@ index 758a82511..61732b89d 100644
    "@askAiWithGuide": {
      "placeholders": {
        "question": {
-@@ -11854,8 +11854,8 @@
+@@ -11854,8 +11868,8 @@
        }
      }
    },
@@ -15143,7 +15185,7 @@ index 758a82511..61732b89d 100644
    "askAiQuestionPhoneControl": "手机操控是怎么工作的？有什么风险？",
    "askAiQuestionPhoneAlways": "手机操控选「始终免确认」会怎样？和「每次都询问」比风险在哪？",
    "askAiQuestionAppRules": "手机操控的应用名单有什么用？放开银行、支付类 App 有什么风险？",
-@@ -12723,7 +12723,7 @@
+@@ -12723,7 +12737,7 @@
    "shellJsonStringNewline": "字符串里不能直接换行",
    "shellJsonControlCharacter": "字符串里有控制字符",
    "shellJsonBadNumber": "数字格式不对",
@@ -15152,7 +15194,7 @@ index 758a82511..61732b89d 100644
    "@shellSkillInstallPrompt": {
      "placeholders": {
        "skill": {
-@@ -12991,9 +12991,8 @@
+@@ -12991,9 +13005,8 @@
    "speechCallVisualMono": "细线",
    "speechCallVisualGlass": "光球",
    "speechInsecure": "服务地址非 HTTPS，为防泄露不会发送 Key。",
@@ -15163,7 +15205,7 @@ index 758a82511..61732b89d 100644
      "placeholders": {
        "hours": {
          "type": "int"
-@@ -13025,12 +13024,9 @@
+@@ -13025,17 +13038,17 @@
    "starPromptStar": "去 GitHub 点 Star",
    "starPromptDone": "已经点过啦",
    "starPromptLater": "下次再说",
@@ -15179,7 +15221,15 @@ index 758a82511..61732b89d 100644
    "starMonthPlea": "已经有 3.5 万多位朋友点亮了星星，就差你这一颗啦⁠~ 一起助力 AI 普惠的梦想！",
    "hubStartPage": "起始页",
    "hubChatSuggestions": "聊天建议",
-@@ -13047,7 +13043,7 @@
+   "hubChatSuggestionsHint": "显示起始页的聊天建议",
+   "searchKwChatSuggestions": "起始页,空白页,新对话,聊天建议,建议卡片",
++  "hubStripGlyphAlways": "始终显示胶囊状态图形",
++  "hubStripGlyphAlwaysHint": "宠物站在底部活动胶囊上时也显示状态图形；关掉则让位给宠物。",
++  "searchKwStripGlyph": "胶囊,状态图形,活动条,宠物",
+   "phoneStartupFailureStopping": "启动失败，正在停止",
+   "phoneStartupFailureStoppingDetail": "启动失败，正在停止。{reason}",
+   "@phoneStartupFailureStoppingDetail": {
+@@ -13047,7 +13060,7 @@
    },
    "phoneStartupTokenTimeout": "启动超时（180 秒未收到启动标记），请查看日志。",
    "phoneStartupPortNotReady": "已收到启动标记，但本机端口未就绪，请查看日志。",
@@ -15188,7 +15238,7 @@ index 758a82511..61732b89d 100644
    "stateStoragePermission": "没有存储权限，存不进「下载」",
    "stateDiagnosticsStorageFull": "存储空间不足，没能生成诊断包",
    "stateDiagnosticsExportFailed": "没能导出诊断包",
-@@ -14584,7 +14580,7 @@
+@@ -14584,7 +14597,7 @@
        }
      }
    },
@@ -15197,7 +15247,7 @@ index 758a82511..61732b89d 100644
    "tavernStorybookContents": "目录",
    "tavernStorybookChapter": "第 {n} 章",
    "@tavernStorybookChapter": {
-@@ -16385,8 +16381,8 @@
+@@ -16385,8 +16398,8 @@
        }
      }
    },
@@ -15208,7 +15258,7 @@ index 758a82511..61732b89d 100644
    "updateAutoCheckDaily": "每天检查一次",
    "updateTileDownloading": "下载中",
    "updateTileDownloadingPercent": "下载中 {percent}%",
-@@ -16440,13 +16436,13 @@
+@@ -16440,13 +16453,13 @@
      }
    },
    "updateSettingsOpenFailed": "没能打开系统设置",
@@ -15224,7 +15274,7 @@ index 758a82511..61732b89d 100644
    "updateWrongPackage": "不是 DSH 的安装包",
    "updateWrongPackageMessage": "下载到的文件不对，已删除，请稍后重试。",
    "updateDowngradeBlocked": "不能降级安装",
-@@ -16456,7 +16452,7 @@
+@@ -16456,7 +16469,7 @@
    "updatePackageCorrupt": "安装包已损坏",
    "updatePackageCorruptMessage": "已删除，请重新下载。",
    "updateInstallBlocked": "安装被拦截了",
@@ -15233,7 +15283,7 @@ index 758a82511..61732b89d 100644
    "updateInstallIncomplete": "安装没有完成",
    "updateInstallIncompleteMessage": "可以重试，或去发布页手动下载。",
    "updateBrowserOpenFailed": "没能打开浏览器，请手动访问 {host}{path}",
-@@ -16489,7 +16485,7 @@
+@@ -16489,7 +16502,7 @@
    "updateNewVersionFound": "发现新版本",
    "updateReleaseNotes": "更新内容",
    "updateNoReleaseNotes": "这个版本没有写更新说明。",
@@ -15242,7 +15292,7 @@ index 758a82511..61732b89d 100644
    "updateNoCompatiblePackage": "没有适合本机的安装包",
    "updateDownloading": "正在下载",
    "updateDownloadSource": "经由 {source}",
-@@ -16507,7 +16503,7 @@
+@@ -16507,7 +16520,7 @@
    "updateConfirmInstallNote": "在系统弹窗里确认安装",
    "updatePackageDownloaded": "安装包已下载",
    "updateReadyToInstall": "校验通过，可以安装了。",
@@ -15251,7 +15301,7 @@ index 758a82511..61732b89d 100644
    "updateAllowInstallMessage": "在系统设置里打开「安装未知应用」，回来后自动继续。",
    "updateOpenReleasePage": "打开发布页",
    "updateUpdateNow": "立即更新",
-@@ -16516,8 +16512,8 @@
+@@ -16516,8 +16529,8 @@
    "updateSystemInstallerFailed": "没能打开系统安装器",
    "updateExportApk": "导出安装包",
    "updateExportApkTitle": "导出安装包？",
@@ -15262,7 +15312,7 @@ index 758a82511..61732b89d 100644
    "@updateExportApkDone": {
      "placeholders": {
        "path": {
-@@ -16550,15 +16546,15 @@
+@@ -16550,15 +16563,15 @@
      }
    },
    "usageStatsTitle": "发送匿名使用统计",
@@ -15284,7 +15334,7 @@ index 758a82511..61732b89d 100644
    "viewArtifactSaved": "已存到 {value}",
    "@viewArtifactSaved": {
      "placeholders": {
-@@ -16608,7 +16604,7 @@
+@@ -16608,7 +16621,7 @@
    "viewArtifactConverting": "正在转换为 PDF 预览…",
    "viewArtifactImageFailed": "无法显示这张图片",
    "viewArtifactPhoneOpen": "用手机上的应用打开",
@@ -15293,7 +15343,7 @@ index 758a82511..61732b89d 100644
    "viewArtifactPages": "共 {count} 页",
    "@viewArtifactPages": {
      "placeholders": {
-@@ -16654,7 +16650,7 @@
+@@ -16654,7 +16667,7 @@
    "viewBalanceChecking": "正在查询余额…",
    "viewBalanceCheckFailed": "暂时无法查询余额",
    "viewBalanceNoAlert": "不提醒",
@@ -15302,7 +15352,7 @@ index 758a82511..61732b89d 100644
    "viewBalanceTurnOff": "不再提醒",
    "viewBalanceBelow": "低于 {value}",
    "@viewBalanceBelow": {
-@@ -17245,14 +17241,14 @@
+@@ -17245,14 +17258,14 @@
    "viewTipSteer": "生成中长按发送键，可以插话、排队或打断",
    "viewTipMidRun": "AI 干活时也能发消息，它下一步就会看到",
    "viewTipSlash": "输入 / 唤出指令：压缩上下文、切换模型等",
@@ -15319,7 +15369,7 @@ index 758a82511..61732b89d 100644
    "viewTipSettingsSearch": "长按侧栏的设置键，可以直接搜索设置项",
    "viewTipQuickPanel": "在对话页向左滑，打开快捷入口",
    "viewTipFolderNewChat": "长按侧栏的文件夹，可以直接在里面开新对话",
-@@ -17265,7 +17261,7 @@
+@@ -17265,7 +17278,7 @@
    "viewTipImageZoom": "看图时双击放大、双指缩放，长按可以保存",
    "viewTipQueuedRecall": "排队中的消息可以撤回到输入框再改",
    "viewTipKeyboard": "接了键盘：Ctrl+Enter 发送，连按两次 Esc 停止",
@@ -15328,7 +15378,7 @@ index 758a82511..61732b89d 100644
    "viewTipShareSelect": "分享对话时长按再滑动，可以一次选中多条消息",
    "viewTipChartDrag": "回复里的图表可以左右拖动，看每个点的数值",
    "viewTipCopyPath": "改动卡里长按某个文件，可以复制它的路径",
-@@ -17418,7 +17414,7 @@
+@@ -17418,7 +17431,7 @@
    "viewModelEnterKey": "填写 API Key",
    "viewModelAddProvider": "添加其他渠道",
    "viewModelNone": "暂无可用模型",
@@ -15337,7 +15387,7 @@ index 758a82511..61732b89d 100644
    "viewModelManageProviders": "管理渠道",
    "viewContinuePrompt": "接着附件里这段对话聊：",
    "viewContinueRange": "第 {first}–{second} 轮，共 {third} 轮",
-@@ -17435,7 +17431,7 @@
+@@ -17435,7 +17448,7 @@
        }
      }
    },
@@ -15346,7 +15396,7 @@ index 758a82511..61732b89d 100644
    "@viewContinueHeader": {
      "placeholders": {
        "value": {
-@@ -17472,7 +17468,7 @@
+@@ -17472,7 +17485,7 @@
    "viewShareNoPermission": "没有存储权限，没能保存",
    "viewShareOpenFailed": "没能打开分享",
    "viewShareLinkFailed": "没能生成链接，稍后再试",
@@ -15355,7 +15405,7 @@ index 758a82511..61732b89d 100644
    "@viewShareLinkText": {
      "placeholders": {
        "first": {
-@@ -17500,7 +17496,7 @@
+@@ -17500,7 +17513,7 @@
        }
      }
    },
@@ -15364,7 +15414,7 @@ index 758a82511..61732b89d 100644
    "viewShareWebHint": "任何浏览器都能打开，不用联网",
    "viewShareMarkdownHint": "纯文本，随处可读",
    "viewShareLinkHint": "端到端加密，服务器看不到内容",
-@@ -18267,7 +18263,7 @@
+@@ -18267,7 +18280,7 @@
    "workshopAbout": "简介",
    "workshopNoDescription": "作者没有写简介。",
    "workshopSource": "来源",
@@ -15724,6 +15774,84 @@ index 54d10f2fd..5973c5ed7 100644
    "@marketNeedsApp": {
      "placeholders": {
        "version": {
+diff --git a/app/lib/l10n/parts/performance_en.arb b/app/lib/l10n/parts/performance_en.arb
+index b00eb613f..dc02b9cb5 100644
+--- a/app/lib/l10n/parts/performance_en.arb
++++ b/app/lib/l10n/parts/performance_en.arb
+@@ -23,5 +23,33 @@
+   "performanceRefreshHintOhos": "Auto: fastest while things move, handed back when still; Max: always fastest, more battery and heat; System: asks for nothing extra.",
+   "performanceFrameCache": "Frame cache",
+   "performanceFrameCacheHint": "Smoother, with slightly more touch delay",
+-  "searchKwRefreshRate": "refresh rate high refresh 120Hz 90Hz smooth"
++  "searchKwRefreshRate": "refresh rate high refresh 120Hz 90Hz smooth",
++  "powerSaverGraceTitle": "Grace period",
++  "powerSaverGraceHint": "How long to keep holding the CPU after a task ends, so it can wind down, flush to disk and post its notification. 0 seconds releases the lock as soon as the task ends.",
++  "powerSaverGraceZero": "0 seconds (release as soon as the task ends)",
++  "powerSaverGraceSeconds": "{n} seconds",
++  "powerSaverGraceMinutes": "{n} minutes",
++  "powerSaverLevelTitle": "Power saving",
++  "powerSaverLevelHint": "Higher levels save more power and cost a slower wake-up after deep sleep. Saving power only changes whether the CPU is held and how often the watchdog probes; it never freezes or kills the engine.",
++  "powerSaverLevelOff": "Off",
++  "powerSaverLevelSaver": "Saver",
++  "powerSaverLevelMax": "Maximum",
++  "powerSaverLevelOffHint": "Hold the CPU only while a task runs, release as soon as it ends; the watchdog probes every minute and status refreshes fastest",
++  "powerSaverLevelSaverHint": "The watchdog probes every 5 minutes and status refreshes every 5 seconds; waking from deep sleep is a little slower",
++  "powerSaverLevelMaxHint": "Watchdog every 10 minutes, preview paused, quiet logs, status every 15 seconds; the CPU is held only while a task runs",
++  "powerSaverGraceRowHint": "How long to keep holding the CPU after a task ends, so it can wind down, flush to disk and post its notification",
++  "@powerSaverGraceSeconds": {
++    "placeholders": {
++      "n": {
++        "type": "int"
++      }
++    }
++  },
++  "@powerSaverGraceMinutes": {
++    "placeholders": {
++      "n": {
++        "type": "int"
++      }
++    }
++  }
+ }
+diff --git a/app/lib/l10n/parts/performance_zh.arb b/app/lib/l10n/parts/performance_zh.arb
+index 03a899135..02f0c59c4 100644
+--- a/app/lib/l10n/parts/performance_zh.arb
++++ b/app/lib/l10n/parts/performance_zh.arb
+@@ -23,5 +23,33 @@
+   "performanceRefreshHintOhos": "自动：动画和滚动时用最高刷新率，停下交回系统；最高：一直最高，更耗电也更热；系统：不额外要求。",
+   "performanceFrameCache": "帧缓存",
+   "performanceFrameCacheHint": "更顺滑，触摸响应略慢一点",
+-  "searchKwRefreshRate": "刷新率 高刷 120Hz 90Hz 流畅"
++  "searchKwRefreshRate": "刷新率 高刷 120Hz 90Hz 流畅",
++  "powerSaverGraceTitle": "宽限时间",
++  "powerSaverGraceHint": "任务结束后再占住 CPU 多久，给收尾、写盘、发通知留时间。选 0 秒就是任务一结束立刻放锁。",
++  "powerSaverGraceZero": "0 秒（任务结束立刻放锁）",
++  "powerSaverGraceSeconds": "{n} 秒",
++  "powerSaverGraceMinutes": "{n} 分钟",
++  "powerSaverLevelTitle": "省电等级",
++  "powerSaverLevelHint": "等级越高越省电，代价是深度休眠后恢复变慢。省电只影响「要不要占住 CPU」和探测频率，从不冻结或结束引擎。",
++  "powerSaverLevelOff": "关",
++  "powerSaverLevelSaver": "省电",
++  "powerSaverLevelMax": "极致省电",
++  "powerSaverLevelOffHint": "有任务时才占住 CPU，任务结束即放锁；守护进程 1 分钟探一次，状态刷新最快",
++  "powerSaverLevelSaverHint": "守护进程 5 分钟探一次、状态每 5 秒刷新一次，代价是深度休眠后恢复稍慢",
++  "powerSaverLevelMaxHint": "守护进程 10 分钟探一次、停预览、日志静默、状态 15 秒一刷；只有任务在跑才占 CPU",
++  "powerSaverGraceRowHint": "任务结束后再占住 CPU 多久，给收尾、写盘、发通知留时间",
++  "@powerSaverGraceSeconds": {
++    "placeholders": {
++      "n": {
++        "type": "int"
++      }
++    }
++  },
++  "@powerSaverGraceMinutes": {
++    "placeholders": {
++      "n": {
++        "type": "int"
++      }
++    }
++  }
+ }
 diff --git a/app/lib/l10n/parts/phone_background_en.arb b/app/lib/l10n/parts/phone_background_en.arb
 index baf27f4d7..9c76d98f8 100644
 --- a/app/lib/l10n/parts/phone_background_en.arb
@@ -17918,7 +18046,7 @@ index 493a82cdc..0db73e716 100644
      "placeholders": {
        "version": {
 diff --git a/app/lib/phone/phone_channel.dart b/app/lib/phone/phone_channel.dart
-index 47cf30619..9f35768a2 100644
+index 47cf30619..4d8804d35 100644
 --- a/app/lib/phone/phone_channel.dart
 +++ b/app/lib/phone/phone_channel.dart
 @@ -5,6 +5,8 @@
@@ -18124,7 +18252,7 @@ index 47cf30619..9f35768a2 100644
      bridgeListening: bridgeListening,
      a11y: a11y,
      a11yKeeper: a11yKeeper,
-@@ -785,6 +869,157 @@ class PhoneOverlayPrefs {
+@@ -785,6 +869,161 @@ class PhoneOverlayPrefs {
    int get hashCode => Object.hash(idleOpacity, autoCollapse, edgeGlow, systemIsland);
  }
  
@@ -18163,6 +18291,10 @@ index 47cf30619..9f35768a2 100644
 +
 +  /// 全局省电的宽限：任务结束后再占住 CPU 多少秒（0–3600）。
 +  final int powerSaverGraceSeconds;
++
++  /// 省电等级：0 = 关，1 = 省电（守护 300s），2 = 极致省电（守护 600s + 停预览 / 日志静默）。
++  /// 底层仍是 keepAliveEconomy / globalPowerSaver 两个键（原生侧多处读它们），这里只做映射。
++  int get powerSaverLevel => globalPowerSaver ? 2 : (keepAliveEconomy ? 1 : 0);
 +
 +  /// What the native side actually uses now (300 with either saver, else 60).
 +  final int watchSeconds;
@@ -18282,7 +18414,7 @@ index 47cf30619..9f35768a2 100644
  // ── Results ──────────────────────────────────────────────────────────────────
  
  /// Only explicit one-shot native choices may answer an engine approval.
-@@ -860,16 +1095,22 @@ class PhoneFinish {
+@@ -860,16 +1099,22 @@ class PhoneFinish {
        PhoneFinish(closed: closed, busy: busy, opened: opened, launched: launched, notified: notified, current: false);
  }
  
@@ -18309,7 +18441,7 @@ index 47cf30619..9f35768a2 100644
  }
  
  /// Reply of `testScreen`: the main screen read once.
-@@ -1522,6 +1763,91 @@ class PhoneChannel {
+@@ -1522,6 +1767,91 @@ class PhoneChannel {
  
    Future<PhoneResult> setBackgroundMode(PhoneBackgroundMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
@@ -18401,7 +18533,7 @@ index 47cf30619..9f35768a2 100644
    /// The caller gates these actions on the advertised versioned capabilities.
    Future<PhoneResult> setPrivilegedMode(PhonePrivilegedMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
-@@ -1667,6 +1993,33 @@ class PhoneChannel {
+@@ -1667,6 +1997,33 @@ class PhoneChannel {
      }
    }
  
@@ -18435,7 +18567,7 @@ index 47cf30619..9f35768a2 100644
    /// The 悬浮条 settings; null without the native side.
    Future<PhoneOverlayPrefs?> overlayPrefs() => _overlay('overlayPrefs');
  
-@@ -1736,6 +2089,17 @@ class PhoneChannel {
+@@ -1736,6 +2093,17 @@ class PhoneChannel {
      }
    }
  
@@ -18453,7 +18585,7 @@ index 47cf30619..9f35768a2 100644
    /// The turn that drove the phone ended: closes the overlay and ends the
    /// task; with [reopen], brings the app forward on [sessionId] (just the app
    /// when null) if it is in the background, and says whether it came up.
-@@ -1779,3 +2143,14 @@ class PhoneChannel {
+@@ -1779,3 +2147,14 @@ class PhoneChannel {
      }
    }
  }
@@ -18507,10 +18639,10 @@ index f78983a26..291e3a429 100644
    /// spoken label.
 diff --git a/app/lib/state/keep_alive_prefs.dart b/app/lib/state/keep_alive_prefs.dart
 new file mode 100644
-index 000000000..fcd9a5a30
+index 000000000..235ff6c97
 --- /dev/null
 +++ b/app/lib/state/keep_alive_prefs.dart
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,55 @@
 +import 'package:flutter_riverpod/flutter_riverpod.dart';
 +
 +import '../phone/phone_channel.dart';
@@ -18538,9 +18670,13 @@ index 000000000..fcd9a5a30
 +  Future<void> setEnabled(bool enabled) =>
 +      _save(state.copyWith(keepAliveEnabled: enabled, keepAliveEconomy: state.keepAliveEconomy));
 +
-+  Future<void> setEconomy(bool economy) => _save(state.copyWith(keepAliveEconomy: economy));
-+
-+  Future<void> setGlobalPowerSaver(bool saver) => _save(state.copyWith(globalPowerSaver: saver));
++  /// 0 = 关，1 = 省电，2 = 极致省电。两个原生键一起写，避免出现互相矛盾的组合。
++  Future<void> setPowerSaverLevel(int level) => _save(
++    state.copyWith(
++      keepAliveEconomy: level >= 1,
++      globalPowerSaver: level >= 2,
++    ),
++  );
 +
 +  Future<void> setPowerSaverGraceSeconds(int seconds) =>
 +      _save(state.copyWith(powerSaverGraceSeconds: seconds.clamp(0, 3600)));
@@ -21263,10 +21399,10 @@ index 013c283a5..2f2953d71 100644
        ],
 diff --git a/app/lib/ui/phone/phone_extra_page.dart b/app/lib/ui/phone/phone_extra_page.dart
 new file mode 100644
-index 000000000..6e7f6aa0a
+index 000000000..3d5108c4b
 --- /dev/null
 +++ b/app/lib/ui/phone/phone_extra_page.dart
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,116 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -21331,18 +21467,14 @@ index 000000000..6e7f6aa0a
 +                onChanged: channelReady ? (v) => unawaited(ref.read(keepAlivePrefsProvider.notifier).setEnabled(v)) : null,
 +              ),
 +            ),
-+            ListPageRow(
-+              icon: AppIcons.power,
-+              title: '保活时省电',
-+              subtitle: '守护进程 5 分钟探一次、状态每 5 秒刷新一次，代价是深度休眠后恢复稍慢',
-+              onTap: channelReady && keep.keepAliveEnabled
-+                  ? () => unawaited(ref.read(keepAlivePrefsProvider.notifier).setEconomy(!keep.keepAliveEconomy))
-+                  : null,
-+              trailing: Switch(
-+                value: keep.keepAliveEconomy,
-+                onChanged: channelReady && keep.keepAliveEnabled
-+                    ? (v) => unawaited(ref.read(keepAlivePrefsProvider.notifier).setEconomy(v))
-+                    : null,
++            Padding(
++              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
++              child: Text(
++                '省电等级在「设置 › 性能 › 省电」里选：关 / 省电 / 极致省电。等级越高，守护进程探得越慢。',
++                style: Theme.of(context).textTheme.bodySmall?.copyWith(
++                  color: Theme.of(context).colorScheme.onSurfaceVariant,
++                  height: 1.5,
++                ),
 +              ),
 +            ),
 +            if (keep.watchdogRunning)
@@ -22474,7 +22606,7 @@ index 9abb0acff..3e16d223c 100644
          ),
          SettingsSection(
 diff --git a/app/lib/ui/settings/performance_page.dart b/app/lib/ui/settings/performance_page.dart
-index b0651618b..b3290a6ac 100644
+index b0651618b..61233e936 100644
 --- a/app/lib/ui/settings/performance_page.dart
 +++ b/app/lib/ui/settings/performance_page.dart
 @@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22494,7 +22626,7 @@ index b0651618b..b3290a6ac 100644
      final notifier = ref.read(performancePrefsProvider.notifier);
      final ohos = ref.watch(operatingSystemProvider) == 'ohos';
      return AppPage.list(
-@@ -99,6 +102,33 @@ class PerformancePage extends ConsumerWidget {
+@@ -99,6 +102,43 @@ class PerformancePage extends ConsumerWidget {
                ),
              ],
            ),
@@ -22508,27 +22640,37 @@ index b0651618b..b3290a6ac 100644
 +              value: ref.watch(settingsProvider.select((s) => s.releaseWebInBackground)),
 +              onChanged: (v) => unawaited(ref.read(settingsProvider.notifier).setReleaseWebInBackground(v)),
 +            ),
-+            SettingsSwitchTile(
-+              key: const ValueKey('global-power-saver'),
-+              title: '全局省电',
-+              subtitle: '只放 CPU、不冻结引擎：只有任务在跑时才占住 CPU；任务结束并过了下面的宽限时间后，释放唤醒锁交给系统休眠，同时停预览、日志静默、守护 10 分钟一探、状态 15 秒一刷。有任务立刻恢复',
-+              value: keep.globalPowerSaver,
-+              onChanged: (v) => unawaited(ref.read(keepAlivePrefsProvider.notifier).setGlobalPowerSaver(v)),
-+            ),
 +            SettingsTile(
-+              key: const ValueKey('global-power-saver-grace'),
-+              title: '宽限时间',
-+              subtitle: '任务结束后再占住 CPU 多久，给收尾、写盘、发通知留时间',
-+              value: Text(_graceLabel(keep.powerSaverGraceSeconds)),
++              key: const ValueKey('power-saver-level'),
++              title: l10n.powerSaverLevelTitle,
++              subtitle: switch (keep.powerSaverLevel) {
++                0 => l10n.powerSaverLevelOffHint,
++                1 => l10n.powerSaverLevelSaverHint,
++                _ => l10n.powerSaverLevelMaxHint,
++              },
++              value: Text(_levelLabel(l10n, keep.powerSaverLevel)),
 +              chevron: true,
-+              onTap: () => _pickGrace(context, ref, keep.powerSaverGraceSeconds),
++              onTap: () => Navigator.of(context).push(
++                MaterialPageRoute<void>(builder: (_) => const PowerSaverLevelPage()),
++              ),
 +            ),
++            if (keep.powerSaverLevel > 0)
++              SettingsTile(
++                key: const ValueKey('power-saver-grace'),
++                title: l10n.powerSaverGraceTitle,
++                subtitle: l10n.powerSaverGraceRowHint,
++                value: Text(_graceLabel(l10n, keep.powerSaverGraceSeconds)),
++                chevron: true,
++                onTap: () => Navigator.of(context).push(
++                  MaterialPageRoute<void>(builder: (_) => const PowerSaverGracePage()),
++                ),
++              ),
 +          ],
 +        ),
          SettingsSection(
            title: l10n.performanceEffects,
            children: [
-@@ -139,3 +169,35 @@ class PerformancePage extends ConsumerWidget {
+@@ -139,3 +179,102 @@ class PerformancePage extends ConsumerWidget {
      );
    }
  }
@@ -22536,33 +22678,100 @@ index b0651618b..b3290a6ac 100644
 +/// 宽限时间的可选值（秒）。
 +const _graceOptions = <int>[0, 15, 30, 60, 120, 300, 600];
 +
-+String _graceLabel(int seconds) {
-+  if (seconds <= 0) return '0 秒（任务结束立刻放锁）';
-+  if (seconds < 60) return '$seconds 秒';
-+  final minutes = seconds ~/ 60;
-+  return '$minutes 分钟';
++String _graceLabel(L10n l10n, int seconds) {
++  if (seconds <= 0) return l10n.powerSaverGraceZero;
++  if (seconds < 60) return l10n.powerSaverGraceSeconds(seconds);
++  return l10n.powerSaverGraceMinutes(seconds ~/ 60);
 +}
 +
-+Future<void> _pickGrace(BuildContext context, WidgetRef ref, int current) async {
-+  final picked = await showModalBottomSheet<int>(
-+    context: context,
-+    showDragHandle: true,
-+    builder: (sheet) => SafeArea(
-+      child: Column(
-+        mainAxisSize: MainAxisSize.min,
-+        children: [
-+          for (final seconds in _graceOptions)
-+            ListTile(
-+              title: Text(_graceLabel(seconds)),
-+              trailing: seconds == current ? const Icon(Icons.check) : null,
-+              onTap: () => Navigator.of(sheet).pop(seconds),
-+            ),
-+        ],
-+      ),
-+    ),
-+  );
-+  if (picked == null) return;
-+  await ref.read(keepAlivePrefsProvider.notifier).setPowerSaverGraceSeconds(picked);
++
++String _levelLabel(L10n l10n, int level) => switch (level) {
++  0 => l10n.powerSaverLevelOff,
++  1 => l10n.powerSaverLevelSaver,
++  _ => l10n.powerSaverLevelMax,
++};
++
++/// 省电等级：关 / 省电 / 极致省电。点一行即保存并返回。
++class PowerSaverLevelPage extends ConsumerWidget {
++  const PowerSaverLevelPage({super.key});
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final l10n = context.l10n;
++    final current = ref.watch(keepAlivePrefsProvider).powerSaverLevel;
++    final notifier = ref.read(keepAlivePrefsProvider.notifier);
++    return AppPage.list(
++      title: l10n.powerSaverLevelTitle,
++      children: [
++        SettingsSection(
++          footer: Text(l10n.powerSaverLevelHint),
++          children: [
++            for (final level in const [0, 1, 2])
++              Semantics(
++                checked: level == current,
++                inMutuallyExclusiveGroup: true,
++                child: SettingsTile(
++                  key: ValueKey('power-saver-level-$level'),
++                  title: _levelLabel(l10n, level),
++                  subtitle: switch (level) {
++                    0 => l10n.powerSaverLevelOffHint,
++                    1 => l10n.powerSaverLevelSaverHint,
++                    _ => l10n.powerSaverLevelMaxHint,
++                  },
++                  trailing: SizedBox.square(
++                    dimension: 32,
++                    child: Icon(level == current ? AppIcons.radioOn : AppIcons.radioOff, size: 24),
++                  ),
++                  onTap: () {
++                    unawaited(notifier.setPowerSaverLevel(level));
++                    Navigator.of(context).maybePop();
++                  },
++                ),
++              ),
++          ],
++        ),
++      ],
++    );
++  }
++}
++
++/// 宽限时间：和其它设置页一样是一个列表页，点一行即保存。
++class PowerSaverGracePage extends ConsumerWidget {
++  const PowerSaverGracePage({super.key});
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final l10n = context.l10n;
++    final current = ref.watch(keepAlivePrefsProvider).powerSaverGraceSeconds;
++    final notifier = ref.read(keepAlivePrefsProvider.notifier);
++    return AppPage.list(
++      title: l10n.powerSaverGraceTitle,
++      children: [
++        SettingsSection(
++          footer: Text(l10n.powerSaverGraceHint),
++          children: [
++            for (final seconds in _graceOptions)
++              Semantics(
++                checked: seconds == current,
++                inMutuallyExclusiveGroup: true,
++                child: SettingsTile(
++                  key: ValueKey('power-saver-grace-$seconds'),
++                  title: _graceLabel(l10n, seconds),
++                  trailing: SizedBox.square(
++                    dimension: 32,
++                    child: Icon(seconds == current ? AppIcons.radioOn : AppIcons.radioOff, size: 24),
++                  ),
++                  onTap: () {
++                    unawaited(notifier.setPowerSaverGraceSeconds(seconds));
++                    Navigator.of(context).maybePop();
++                  },
++                ),
++              ),
++          ],
++        ),
++      ],
++    );
++  }
 +}
 diff --git a/app/lib/ui/settings/settings_screen.dart b/app/lib/ui/settings/settings_screen.dart
 index f48b78e3a..2c84a81d8 100644
