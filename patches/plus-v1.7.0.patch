@@ -196,6 +196,19 @@ index 3f32425d1..240ac7e52 100644
          inForeground = true
          // Another app may have been changed meanwhile.
          textActions?.forget()
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt
+index f98f675f1..1760ffb8b 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt
+@@ -19,7 +19,7 @@ import java.util.Locale
+ object AppStrings {
+     /** The app's name as the phone shows it (`android:label` in AndroidManifest.xml), in every
+      *  language: notification titles and their fallbacks. */
+-    const val APP_NAME = "DSH Go"
++    const val APP_NAME = "DSH Go Plus"
+ 
+     private const val PREFS = "FlutterSharedPreferences"
+     private const val KEY = "flutter.app_language"
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 index 3982b5b1d..fcf6ddf52 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
@@ -11130,7 +11143,7 @@ index 3b9d192da..1affda520 100644
      fun loaderPath(abi: String): String = when (abi) {
          "arm64-v8a" -> "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
-index e4aa1c209..e5b0ed03d 100644
+index e4aa1c209..b2fc77f82 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 @@ -29,16 +29,65 @@ class DshService : Service() {
@@ -11236,7 +11249,7 @@ index e4aa1c209..e5b0ed03d 100644
          installSink?.let { RuntimeController.get(this).removeSink(it) }
          installSink = null
          networkWatch?.let { RuntimeController.get(this).onNetworkWatchStopped(it) }
-@@ -198,21 +257,90 @@ class DshService : Service() {
+@@ -198,21 +257,84 @@ class DshService : Service() {
          controller.note(line)
      }
  
@@ -11245,9 +11258,6 @@ index e4aa1c209..e5b0ed03d 100644
 +
 +    /** 屏幕是否亮着：省电模式下这是"该不该占 CPU"的关键输入。 */
 +    @Volatile private var interactive = true
-+
-+    /** 进入空闲的起点（0 = 当前不算空闲）。由 [PowerPolicy.nextIdleSince] 维护。 */
-+    private var idleSince = 0L
 +
 +    private val screenReceiver = object : android.content.BroadcastReceiver() {
 +        override fun onReceive(context: Context?, intent: Intent?) {
@@ -11260,7 +11270,7 @@ index e4aa1c209..e5b0ed03d 100644
 +                    interactive = false
 +                    settleWakeLock()
 +                    // 空闲满 grace 之后要再放一次锁：亮屏期间的信号可能刚刚过期。
-+                    keepAliveHandler.postDelayed({ settleWakeLock() }, PowerPolicy.IDLE_GRACE_MS + 5_000)
++                    keepAliveHandler.postDelayed({ settleWakeLock() }, PowerPolicy.RECHECK_MS)
 +                }
 +            }
 +        }
@@ -11271,15 +11281,12 @@ index e4aa1c209..e5b0ed03d 100644
 +     * 只释放唤醒锁让系统能休眠。
 +     */
 +    private fun settleWakeLock() {
-+        val now = System.currentTimeMillis()
 +        val eco = KeepAliveGuard.globalPowerSaver(this)
 +        val starting = !running
-+        // 「空闲」只认任务：没有任务在跑才算空闲；后台与否不参与判定。
-+        idleSince = PowerPolicy.nextIdleSince(idleSince, starting, busy, now)
-+        val keep = PowerPolicy.keepCpu(eco, starting, busy, idleSince, now)
++        val keep = PowerPolicy.keepCpu(eco, starting, busy)
 +        if (keep) acquireWakeLock() else releaseWakeLock()
 +        keepAliveHandler.removeCallbacks(recheck)
-+        keepAliveHandler.postDelayed(recheck, if (eco) 60_000 else 30_000)
++        keepAliveHandler.postDelayed(recheck, if (eco) PowerPolicy.RECHECK_MS else 30_000)
 +    }
 +
      private fun acquireWakeLock() {
@@ -11327,7 +11334,7 @@ index e4aa1c209..e5b0ed03d 100644
          const val ACTION_INSTALL = "io.github.ccch1mneyyy.dsh_app.INSTALL"
          const val ACTION_INSTALL_DONE = "io.github.ccch1mneyyy.dsh_app.INSTALL_DONE"
          const val ACTION_START = "io.github.ccch1mneyyy.dsh_app.START"
-@@ -305,10 +433,19 @@ class DshService : Service() {
+@@ -305,10 +427,19 @@ class DshService : Service() {
                  .setContentIntent(openApp(context, NOTIFICATION_ID))
                  .setOngoing(true)
                  .setOnlyAlertOnce(true)
@@ -11347,7 +11354,7 @@ index e4aa1c209..e5b0ed03d 100644
  
          /**
           * A line about the voice model download (texts come from Dart, in the app's language): shown
-@@ -397,6 +534,8 @@ class DshService : Service() {
+@@ -397,6 +528,8 @@ class DshService : Service() {
                  .setContentTitle(PhoneNotificationMarker.label(AppStrings.APP_NAME))
                  .setContentText(phoneLine ?: voice ?: text)
                  .setOngoing(true)
@@ -11775,10 +11782,10 @@ index 3b9544f28..c63122092 100644
      /** `/root/手机存储` → `/sdcard` inside the rootfs, present only while the mode is on. */
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt
 new file mode 100644
-index 000000000..d61c7c96d
+index 000000000..59fc1a9fa
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,23 @@
 +package io.github.ccch1mneyyy.dsh_app.runtime
 +
 +/**
@@ -11789,42 +11796,17 @@ index 000000000..d61c7c96d
 + *
 + * 规则：
 + * - 省电关闭 → 一直持锁（保持现状）；
-+ * - 省电开启 → 只有在「真的有事」时才持锁：引擎启动中 / 屏幕亮着 / 有任务在跑 /
-+ *   刚结束不到 [IDLE_GRACE_MS]（给收尾留缓冲）；
-+ * - 其余时间放锁，交给系统 Doze；引擎进程照常存在，只是不阻止休眠。
++ * - 省电开启 → **只有任务在跑（或引擎正在启动）时持锁**，其余时间一律放锁，
++ *   交给系统休眠；引擎进程照常存在，只是不阻止休眠。
 + */
 +object PowerPolicy {
-+    /** 空闲多久之后才真正放锁：任务刚结束还会收尾、写盘、发通知。 */
-+    const val IDLE_GRACE_MS = 60_000L
++    /** 省电开启时多久重算一次（毫秒）。 */
++    const val RECHECK_MS = 60_000L
 +
 +    /** 纯函数，便于单测：返回这次是否应该占住 CPU。 */
-+    fun keepCpu(
-+        eco: Boolean,
-+        starting: Boolean,
-+        busy: Boolean,
-+        idleSince: Long,
-+        now: Long,
-+    ): Boolean {
++    fun keepCpu(eco: Boolean, starting: Boolean, busy: Boolean): Boolean {
 +        if (!eco) return true
-+        if (starting || busy) return true
-+        // 「空闲」只有一个判据：没有任务在跑。屏幕亮不亮、在不在前台都不算活动。
-+        if (idleSince <= 0L || now < idleSince) return true
-+        return now - idleSince < IDLE_GRACE_MS
-+    }
-+
-+    /**
-+     * 维护 idleSince 的状态机：任一「有事」信号出现就清零，全部为假的第一次调用记下时间。
-+     * 返回更新后的 idleSince（0 表示当前不处于空闲）。
-+     */
-+    fun nextIdleSince(
-+        current: Long,
-+        starting: Boolean,
-+        busy: Boolean,
-+        now: Long,
-+    ): Long {
-+        if (starting || busy) return 0L
-+        if (current <= 0L || now < current) return now
-+        return current
++        return starting || busy
 +    }
 +}
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
@@ -19507,10 +19489,16 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..db3f9bc60 100644
+index 4359651d2..af2c3cd92 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
-@@ -473,20 +473,28 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -1,3 +1,5 @@
++import 'dart:async';
++
+ import 'package:dsh_client/dsh_client.dart';
+ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+@@ -473,20 +475,29 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -19531,12 +19519,12 @@ index 4359651d2..db3f9bc60 100644
 +  }
 +  if (!context.mounted) return;
 +  await Navigator.of(context).push(
-+    // 不透明路由 + 纯黑底，页面本身不再做整体淡入：淡入淡出会让整屏亮度跟着变，
-+    // 翻页时看起来就是"突然黑一下"。图片的进出由 Hero 负责，页面切换本身是瞬时的。
++    // 路由不透明=false：图片第一帧解码好之前，下层页面继续显示，
++    // 页面自己等第一帧到了才把黑底淡进来（见 _ImageViewer 的 _ready）。
++    // 不透明路由会让"黑一下"必然发生——那是路由先画黑底、图片后到。
      PageRouteBuilder<void>(
--      opaque: false,
+       opaque: false,
 -      barrierColor: Colors.black.withValues(alpha: 0.92),
-+      opaque: true,
        transitionDuration: AppMotion.of(context, AppMotion.standard),
        reverseTransitionDuration: AppMotion.of(context, AppMotion.quick),
 -      pageBuilder: (context, animation, _) => FadeTransition(
@@ -19548,7 +19536,49 @@ index 4359651d2..db3f9bc60 100644
      ),
    );
  }
-@@ -543,6 +551,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -505,6 +516,29 @@ class _ImageViewerState extends State<_ImageViewer> {
+   late int _page = widget.initialPage;
+   final _loads = <int, Future<ImageProvider>>{};
+ 
++  /// 第一张图的帧到了才把整页淡进来；之前页面是透明的，下层聊天页继续显示。
++  final _ready = ValueNotifier<bool>(false);
++
++  @override
++  void dispose() {
++    _ready.dispose();
++    super.dispose();
++  }
++
++  void _markReady() {
++    if (!_ready.value) _ready.value = true;
++  }
++
++  /// 翻页时把相邻两张先解码好，避免滑动时出现黑底。
++  void _prefetch(int page) {
++    for (final i in [page - 1, page + 1]) {
++      if (i < 0 || i >= widget.images.length) continue;
++      unawaited(_image(i).then((provider) {
++        if (mounted) precacheImage(provider, context);
++      }).catchError((_) {}));
++    }
++  }
++
+   Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
+     final item = widget.images[index];
+     return item.image ?? await item.load!();
+@@ -535,7 +569,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+       future: _image(index),
+       initialData: widget.images[index].image,
+       builder: (context, snapshot) {
+-        if (snapshot.hasError) return _placeholder(index, failed: true);
++        if (snapshot.hasError) {
++          _markReady();
++          return _placeholder(index, failed: true);
++        }
+         final image = snapshot.data;
+         if (image == null) return _placeholder(index);
+         return Center(
+@@ -543,6 +580,8 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -19557,16 +19587,45 @@ index 4359651d2..db3f9bc60 100644
              errorBuilder: (_, _, _) => _placeholder(index, failed: true),
            ),
          );
-@@ -564,7 +574,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -563,8 +602,16 @@ class _ImageViewerState extends State<_ImageViewer> {
+     // Its own (see-through) Scaffold keeps save notices above the dark veil.
      return Theme(
        data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
-       child: Scaffold(
+-      child: Scaffold(
 -        backgroundColor: Colors.transparent,
++      child: ValueListenableBuilder<bool>(
++        valueListenable: _ready,
++        builder: (context, ready, child) => AnimatedOpacity(
++          opacity: ready ? 1 : 0,
++          duration: const Duration(milliseconds: 140),
++          child: child,
++        ),
++        child: Scaffold(
 +        // 黑纱画在页面上，跟页面一起淡入淡出；原来放在路由 barrier 上会先亮一下再变暗。
 +        backgroundColor: Colors.black,
          body: AnnotatedRegion<SystemUiOverlayStyle>(
            value: SystemUiOverlayStyle.light.copyWith(
              statusBarColor: Colors.transparent,
+@@ -577,7 +624,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+                   itemCount: widget.images.length,
+                   initialPage: widget.initialPage,
+                   itemBuilder: _picture,
+-                  onPageChanged: (page) => setState(() => _page = page),
++                  onPageChanged: (page) {
++                    setState(() => _page = page);
++                    _prefetch(page);
++                  },
+                   onTap: () => Navigator.of(context).maybePop(),
+                   onLongPress: _menu,
+                 ),
+@@ -629,6 +679,7 @@ class _ImageViewerState extends State<_ImageViewer> {
+           ),
+         ),
+       ),
++      ),
+     );
+   }
+ }
 diff --git a/app/lib/ui/chat/widgets/image_gallery.dart b/app/lib/ui/chat/widgets/image_gallery.dart
 index 1d1537a05..3f6ec8281 100644
 --- a/app/lib/ui/chat/widgets/image_gallery.dart
@@ -22360,7 +22419,7 @@ index 9abb0acff..3e16d223c 100644
          ),
          SettingsSection(
 diff --git a/app/lib/ui/settings/performance_page.dart b/app/lib/ui/settings/performance_page.dart
-index b0651618b..40783d7b9 100644
+index b0651618b..755c485f8 100644
 --- a/app/lib/ui/settings/performance_page.dart
 +++ b/app/lib/ui/settings/performance_page.dart
 @@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22397,7 +22456,7 @@ index b0651618b..40783d7b9 100644
 +            SettingsSwitchTile(
 +              key: const ValueKey('global-power-saver'),
 +              title: '全局省电',
-+              subtitle: '只放 CPU、不冻结引擎：熄屏且无任务时，60 秒后释放唤醒锁交给系统休眠；同时停预览、日志静默、守护 10 分钟一探、状态 15 秒一刷。亮屏或有任务立刻恢复正常',
++              subtitle: '只放 CPU、不冻结引擎：只有任务在跑时才占住 CPU；没有任务时释放唤醒锁交给系统休眠，同时停预览、日志静默、守护 10 分钟一探、状态 15 秒一刷。有任务立刻恢复',
 +              value: keep.globalPowerSaver,
 +              onChanged: (v) => unawaited(ref.read(keepAlivePrefsProvider.notifier).setGlobalPowerSaver(v)),
 +            ),
@@ -22453,24 +22512,10 @@ index f48b78e3a..2c84a81d8 100644
          ),
          SettingsSection(
 diff --git a/app/lib/ui/shell/page_frame.dart b/app/lib/ui/shell/page_frame.dart
-index 865f848fc..90cdbf8ea 100644
+index 865f848fc..1a136269c 100644
 --- a/app/lib/ui/shell/page_frame.dart
 +++ b/app/lib/ui/shell/page_frame.dart
-@@ -136,6 +136,13 @@ class _AppPageState extends State<AppPage> {
-     _controller.addListener(() {
-       _offset.value = _controller.hasClients ? math.min(_controller.offset, _maxHeaderHeight) : 0.0;
-     });
-+    // 返回一级页时第一帧就按真实位置画顶部遮罩：控制器已有偏移、通知器仍停在旧值时
-+    // 会先按 0 画一帧再跳，看起来就是"变亮一下"。
-+    WidgetsBinding.instance.addPostFrameCallback((_) {
-+      if (mounted && _controller.hasClients) {
-+        _offset.value = math.min(_controller.offset, _maxHeaderHeight);
-+      }
-+    });
-     // Opened for one row (a search result, a row link): bring it into view.
-     WidgetsBinding.instance.addPostFrameCallback((_) {
-       if (mounted) unawaited(seekSpot(context, _controller));
-@@ -211,7 +218,7 @@ class _AppPageState extends State<AppPage> {
+@@ -211,7 +211,7 @@ class _AppPageState extends State<AppPage> {
          children: [
            CustomScrollView(
              controller: _controller,
@@ -22479,7 +22524,7 @@ index 865f848fc..90cdbf8ea 100644
              slivers: [
                SliverToBoxAdapter(child: SizedBox(height: top)),
                if (header != null)
-@@ -235,7 +242,9 @@ class _AppPageState extends State<AppPage> {
+@@ -235,7 +235,9 @@ class _AppPageState extends State<AppPage> {
                            ),
                          ),
                        ),
@@ -22490,7 +22535,7 @@ index 865f848fc..90cdbf8ea 100644
                      ),
                    ),
                  ),
-@@ -254,25 +263,27 @@ class _AppPageState extends State<AppPage> {
+@@ -254,25 +256,27 @@ class _AppPageState extends State<AppPage> {
                // Only once content is under the bar: at rest it would just
                // tint the glow.
                builder: (context, offset, child) => Opacity(opacity: (offset / 24).clamp(0.0, 1.0), child: child),
@@ -22570,96 +22615,6 @@ index 95d026188..e379d91eb 100644
        ),
      );
    }
-diff --git a/app/lib/ui/theme/page_transitions.dart b/app/lib/ui/theme/page_transitions.dart
-index 4cb6924e1..e89016553 100644
---- a/app/lib/ui/theme/page_transitions.dart
-+++ b/app/lib/ui/theme/page_transitions.dart
-@@ -52,10 +52,10 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
-   @override
-   Duration get transitionDuration => _duration;
- 
-+  /// 被压住的下层页面保持原样：它跟着位移/变暗会让返回时看起来"变色"，
-+  /// 而这条与动画本身无关，去掉不影响新页面的滑入。
-   @override
--  DelegatedTransitionBuilder? get delegatedTransition =>
--      (context, animation, secondaryAnimation, allowSnapshotting, child) =>
--          _Recede(animation: secondaryAnimation, linear: false, child: child ?? const SizedBox.shrink());
-+  DelegatedTransitionBuilder? get delegatedTransition => null;
- 
-   @override
-   Widget buildTransitions<T>(
-@@ -66,19 +66,11 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
-     Widget child,
-   ) {
-     final linear = route.popGestureInProgress;
--    final origin = CardOrigin._claim(route);
-+    // 新页面从右侧滑入（iOS 风格），下层页面保持静止、不变暗——
-+    // 过渡动画保留，但没有任何整屏亮度变化。
-     return _BackGesture(
-       route: route,
--      child: SheetRecedePage(
--        child: _Recede(
--          animation: secondaryAnimation,
--          linear: linear,
--          route: route,
--          child: origin == null
--              ? _PushIn(animation: animation, linear: linear, child: child)
--              : _CardMorph(animation: animation, linear: linear, origin: origin, child: child),
--        ),
--      ),
-+      child: _PushIn(animation: animation, linear: linear, child: child),
-     );
-   }
- }
-@@ -196,10 +188,6 @@ class _CardMorphState extends State<_CardMorph> {
- 
-   @override
-   Widget build(BuildContext context) {
--    final dark = Theme.of(context).brightness == Brightness.dark;
--    final dim = dark ? 0.32 : 0.10;
--    final surfaces = Theme.of(context).extension<DshSurfaces>();
--    final veil = dark || surfaces == null ? Colors.black : NeutralTones.forAccent(surfaces.accent).scrim;
-     final origin = widget.origin;
-     return LayoutBuilder(
-       builder: (context, constraints) {
-@@ -214,9 +202,7 @@ class _CardMorphState extends State<_CardMorph> {
-             return Stack(
-               fit: StackFit.expand,
-               children: [
--                IgnorePointer(
--                  child: ColoredBox(color: veil.withValues(alpha: dim * t)),
--                ),
-+                // 卡片长成页面时同样不压黑纱：整屏亮度不该跟着动画变。
-                 Transform(
-                   transform: Matrix4.identity()
-                     ..translateByDouble(rect.left, rect.top, 0, 1)
-@@ -408,9 +394,6 @@ class _RecedeState extends State<_Recede> {
- 
-   @override
-   Widget build(BuildContext context) {
--    final dark = Theme.of(context).brightness == Brightness.dark;
--    final surfaces = Theme.of(context).extension<DshSurfaces>();
--    final veil = dark || surfaces == null ? Colors.black : NeutralTones.forAccent(surfaces.accent).scrim;
-     final Animation<double> motion = CardOrigin._covered(widget.route) ? kAlwaysDismissedAnimation : _curved;
-     return SlideTransition(
-       position: Tween<Offset>(begin: Offset.zero, end: const Offset(-0.25, 0)).animate(motion),
-@@ -420,14 +403,8 @@ class _RecedeState extends State<_Recede> {
-         fit: StackFit.passthrough,
-         children: [
-           SnapshotWidget(controller: _snapshot, mode: SnapshotMode.permissive, autoresize: true, child: widget.child),
--          Positioned.fill(
--            child: IgnorePointer(
--              child: FadeTransition(
--                opacity: motion,
--                child: ColoredBox(color: veil.withValues(alpha: dark ? 0.32 : 0.10)),
--              ),
--            ),
--          ),
-+          // 不再给下层页面压一层渐显的黑纱：推入/返回时整屏亮度会跟着变一下，
-+          // 看起来就是"闪一下"。层级感交给边缘阴影和位移本身。
-         ],
-       ),
-     );
 diff --git a/app/lib/ui/web/dsh_web_launcher.dart b/app/lib/ui/web/dsh_web_launcher.dart
 index bcdee2ed6..1ddc27c78 100644
 --- a/app/lib/ui/web/dsh_web_launcher.dart
