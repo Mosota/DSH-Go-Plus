@@ -257,5 +257,13 @@ jobs:
           TAG="v1.8.1-plus.${{ github.run_number }}"
           gh release create "$TAG"             --repo "${{ github.repository }}"             --title "DSH Go Plus 1.8.1 (build ${{ github.run_number }})"             --notes "1.8.1 基线 + 我们的改动；签名用 Mosota.pk8。" || true
           cp app/build/app/outputs/flutter-apk/app-arm64-release.apk dsh-go-arm64-release.apk
-          gh release upload "$TAG" dsh-go-arm64-release.apk --repo "${{ github.repository }}" --clobber
+          # 校验值单独发一个资产：手机端下载经常被截断，v3 签名会报
+          # "SHA-256 digest of contents did not verify"，先对哈希再安装。
+          sha256sum dsh-go-arm64-release.apk > dsh-go-arm64-release.apk.sha256
+          cat dsh-go-arm64-release.apk.sha256
+          # 分卷：单次传输 235 MB 在移动网络下很容易断，留一份 40 MB 一卷的备份。
+          rm -f dsh-go-arm64-release.apk.part.*
+          split -b 40M -d -a 2 dsh-go-arm64-release.apk dsh-go-arm64-release.apk.part.
+          gh release upload "$TAG" dsh-go-arm64-release.apk dsh-go-arm64-release.apk.sha256 dsh-go-arm64-release.apk.part.* \
+            --repo "${{ github.repository }}" --clobber
           echo "https://github.com/${{ github.repository }}/releases/tag/$TAG"
