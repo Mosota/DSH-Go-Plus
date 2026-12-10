@@ -11182,7 +11182,7 @@ index 3b9d192da..1affda520 100644
      fun loaderPath(abi: String): String = when (abi) {
          "arm64-v8a" -> "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt
-index c0b524794..a26ff6c85 100644
+index c0b524794..7a97bda35 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt
 @@ -92,7 +92,7 @@ class DshProcess(
@@ -11194,7 +11194,7 @@ index c0b524794..a26ff6c85 100644
          val tawcReady = tawcWanted && !tawcFailed && tawcMissing == null
          var selection = if (tawcReady) DirectLaunch.select(rootfs, requested = true, safe = false)
              else DirectLaunch.select(rootfs, directEngine, safe, directFailed)
-@@ -184,7 +184,13 @@ class DshProcess(
+@@ -184,11 +184,19 @@ class DshProcess(
          manifest.launchEnv.forEach { (k, v) -> env[k] = expand(v) }
          if (!guestEnvPlaced) env.putAll(effectiveGuestEnv)
          val tawcPlan = if (!tawc) null else try {
@@ -11209,6 +11209,13 @@ index c0b524794..a26ff6c85 100644
          } catch (e: TawcrootLaunch.Unsupported) {
              listener.onLog("[dsh-app] tawcroot fallback: ${e.message}; compatible launch this time", "system")
              tawc = false
+-            directFallbackReason = TawcrootLaunch.UNSUPPORTED
++            // 带上具体是哪一项检查没过（bind / prefix / command / path）：诊断页会原样显示，
++            // 逾期再出问题时不用再猜。
++            directFallbackReason = "${TawcrootLaunch.UNSUPPORTED}:${e.message}"
+             launchDiagnostics.selected("proot", directFallbackReason)
+             null
+         }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 index 1c0f37175..03a3374b0 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
@@ -22854,6 +22861,30 @@ index 000000000..0bb0b67ea
 +      ],
 +    );
 +  }
++}
+diff --git a/app/lib/ui/settings/diagnostics_page.dart b/app/lib/ui/settings/diagnostics_page.dart
+index 49aacce31..cb8f2be9d 100644
+--- a/app/lib/ui/settings/diagnostics_page.dart
++++ b/app/lib/ui/settings/diagnostics_page.dart
+@@ -458,7 +458,7 @@ class RuntimeLaunchFacts extends StatelessWidget {
+               'migrationFailed' => l10n.phoneDirectMigrationFailed,
+               'directFailed' => l10n.phoneDirectLaunchFailed,
+               'tawcrootFailed' => l10n.phoneTawcLaunchFailed,
+-              'tawcrootUnsupported' => l10n.phoneTawcUnsupported,
++              final String r when r.startsWith('tawcrootUnsupported') => _unsupportedText(l10n, r),
+               'tawcrootNotBundled' || 'tawcrootApiTooOld' => l10n.phoneTawcUnavailable,
+               'safeRecovery' => l10n.phoneSafeMode,
+               _ => reason,
+@@ -479,3 +479,10 @@ class RuntimeLaunchFacts extends StatelessWidget {
+     );
+   }
+ }
++
++/// `tawcrootUnsupported:bind` 这类原因是给诊断用的：显示时把具体哪一项检查没过也说清楚。
++String _unsupportedText(L10n l10n, String reason) {
++  final at = reason.indexOf(':');
++  if (at < 0) return l10n.phoneTawcUnsupported;
++  return '${l10n.phoneTawcUnsupported}（${reason.substring(at + 1)}）';
 +}
 diff --git a/app/lib/ui/settings/direct_engine_settings.dart b/app/lib/ui/settings/direct_engine_settings.dart
 index 33d346519..693fa709c 100644
