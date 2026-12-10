@@ -12199,7 +12199,7 @@ index b82314844..264101aeb 100644
                  if (error == null) result.success(null) else result.error(runtimeErrorCode(error, "reset_failed"), error.message, null)
              }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
-index 0ca549f69..0e90f04ed 100644
+index 0ca549f69..2b0988a56 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 @@ -31,6 +31,47 @@ object TawcrootLaunch {
@@ -12340,7 +12340,7 @@ index 0ca549f69..0e90f04ed 100644
  
          val runtimeDir = rootfs.substringBeforeLast('/')
          // tawcroot binds directories only: /dev becomes a directory of links, file binds become links in it.
-@@ -60,48 +170,61 @@ object TawcrootLaunch {
+@@ -60,48 +170,68 @@ object TawcrootLaunch {
              put("stdout", "/proc/self/fd/1")
              put("stderr", "/proc/self/fd/2")
          })
@@ -12371,16 +12371,37 @@ index 0ca549f69..0e90f04ed 100644
          // Not a PTY: tawcroot makes its own session (-s), like PRoot under ProcessBuilder.
 -        val argv = mutableListOf("$nativeLibraryDir/$LIBRARY", "-s", "-r", rootfs)
 -        var at = prefix.size
--        while (at < envAt) {
--            if (prootArgv[at] != "-b" || at + 1 >= envAt) throw Unsupported("bind")
--            val value = prootArgv[at + 1]
--            if (fixed.containsKey(value)) {
 +        val argv = mutableListOf("$tawcDir/$LIBRARY", "-s", "-r", rootfs)
 +        // 无参旗标：可以出现在任意位置，直接跳过。
 +        val flags = setOf("--link2symlink", "--kill-on-exit", "--sysvipc", "-L", "-0")
++        // 同一个 guest 只挂一次：manifest 自带 /sdcard、/storage，PhoneStorage 又加一遍，
++        // 重复不是错误，但重复的 -b 交给 tawc 没有意义。
++        fun addBind(host: String, guest: String, spec: String = "$host:$guest"): Boolean {
++            if (!guests.add(guest)) return false
++            argv += listOf("-b", spec)
++            return true
++        }
 +        fun bind(value: String) {
 +            if (resolved.containsKey(value)) {
-                 if (!remaining.remove(value)) throw Unsupported("bind")
++                if (!remaining.remove(value)) return
++                val spec = resolved[value] ?: return
++                addBind(value.substringBefore(':'), spec.substringAfter(':').ifEmpty { "/dev" }, spec)
++                return
++            }
++            val parts = value.split(':')
++            if (parts.size !in 1..2 || parts.any { !absolutePath(it) }) throw Unsupported("bind")
++            val host = parts[0]
++            val guest = parts.getOrElse(1) { host }
++            val alias = host == rootfs && guest == rootfs
++            if (!alias && guest != "/sdcard" && guest != "/storage") throw Unsupported("bind")
++            addBind(host, guest)
++        }
++        var at = start
+         while (at < envAt) {
+-            if (prootArgv[at] != "-b" || at + 1 >= envAt) throw Unsupported("bind")
+-            val value = prootArgv[at + 1]
+-            if (fixed.containsKey(value)) {
+-                if (!remaining.remove(value)) throw Unsupported("bind")
 -                fixed[value]?.let { argv += listOf("-b", it) }
 -            } else {
 -                val parts = value.split(':')
@@ -12391,20 +12412,6 @@ index 0ca549f69..0e90f04ed 100644
 -                if (!alias && guest != "/sdcard" && guest != "/storage") throw Unsupported("bind")
 -                if (!guests.add(guest)) throw Unsupported("bind")
 -                argv += listOf("-b", "$host:$guest")
-+                resolved[value]?.let { argv += listOf("-b", it) }
-+                return
-+            }
-+            val parts = value.split(':')
-+            if (parts.size !in 1..2 || parts.any { !absolutePath(it) }) throw Unsupported("bind")
-+            val host = parts[0]
-+            val guest = parts.getOrElse(1) { host }
-+            val alias = host == rootfs && guest == rootfs
-+            if (!alias && guest != "/sdcard" && guest != "/storage") throw Unsupported("bind")
-+            if (!guests.add(guest)) throw Unsupported("bind")
-+            argv += listOf("-b", "$host:$guest")
-+        }
-+        var at = start
-+        while (at < envAt) {
 +            val token = launcherArgv[at]
 +            when {
 +                token in flags -> at += 1
