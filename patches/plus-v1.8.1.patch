@@ -12199,7 +12199,7 @@ index b82314844..264101aeb 100644
                  if (error == null) result.success(null) else result.error(runtimeErrorCode(error, "reset_failed"), error.message, null)
              }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
-index 0ca549f69..2b0988a56 100644
+index 0ca549f69..869547f62 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 @@ -31,6 +31,47 @@ object TawcrootLaunch {
@@ -12250,7 +12250,7 @@ index 0ca549f69..2b0988a56 100644
      // Device nodes an Android app can stat but not list (/dev is not readable there).
      private val DEVICES = listOf("null", "zero", "full", "urandom", "tty", "ptmx", "pts")
  
-@@ -39,15 +80,84 @@ object TawcrootLaunch {
+@@ -39,72 +80,133 @@ object TawcrootLaunch {
       * tawcroot. Only the runtime's fixed binds, the rootfs alias and phone storage are
       * understood; anything else is [Unsupported] and the caller stays on PRoot.
       */
@@ -12274,73 +12274,64 @@ index 0ca549f69..2b0988a56 100644
 +        val prorootPrefix = listOf(
 +            "$nativeLibraryDir/libproroot.so", "--static-loader", "-r", rootfs, "-0", "-w", "/root",
 +        )
-+        return when {
-+            launcherArgv.take(prootPrefix.size) == prootPrefix -> plan(
-+                rootfs, tawcDir, launcherArgv, hostEnvironment, start = prootPrefix.size, fixed = prootFixed(),
-+            )
-+            // 本 fork 的兼容启动是 proroot（用户要求），argv 形状和上游 proot 不同，这里单独认一套。
-+            launcherArgv.take(prorootPrefix.size) == prorootPrefix -> plan(
-+                rootfs, tawcDir, launcherArgv, hostEnvironment, start = prorootPrefix.size, fixed = prorootFixed(rootfs),
-+            )
++        val view = devView(rootfs)
++        // 本 fork 的兼容启动是 proroot：argv 形状和上游 proot 不同，绑点写法也不同，各认一套。
++        val (start, binds) = when {
++            launcherArgv.take(prootPrefix.size) == prootPrefix -> prootPrefix.size to prootBinds(rootfs, view)
++            launcherArgv.take(prorootPrefix.size) == prorootPrefix -> prorootPrefix.size to prorootBinds(rootfs, view)
 +            else -> throw Unsupported("prefix")
 +        }
-+    }
-+
-+    /** Upstream's PRoot argv: fixed binds expressed exactly as they appear there. */
-+    private fun prootFixed(): Map<String, String?> = linkedMapOf(
-+        "/dev" to "@dev",
-+        "/dev/urandom:/dev/random" to null,
-+        "/proc" to "/proc:/proc",
-+        "/proc/self/fd:/dev/fd" to null,
-+        "/proc/self/fd/0:/dev/stdin" to null,
-+        "/proc/self/fd/1:/dev/stdout" to null,
-+        "/proc/self/fd/2:/dev/stderr" to null,
-+        "/sys" to "/sys:/sys",
-+        "EMPTY:/sys/fs/selinux" to "EMPTY:/sys/fs/selinux",
-+        "SHM:/dev/shm" to "SHM:/dev/shm",
-+        "/system" to "/system:/system",
-+        "/apex" to "/apex:/apex",
-+    )
-+
-+    /**
-+     * Our proroot argv: every bind is already `host:guest`, /dev included.
-+     *
-+     * `null` 表示这一条不用再传给 tawc——`/dev` 那几条由 dev-view 里的链接代表
-+     * （上游 proot 分支同样只丢 /dev/urandom 和 /proc/self/fd）。其余原样透传：
-+     * /proc、/sys、/system、/apex、shm、selinux-empty、/sdcard、/storage 都是 tawc 需要知道的。
-+     */
-+    private fun prorootFixed(rootfs: String): Map<String, String?> = linkedMapOf<String, String?>().apply {
-+        put("/dev", "@dev")
-+        put("/dev:/dev", "@dev")
-+        put("/dev/urandom:/dev/random", null)
-+        put("/proc:/proc", "/proc:/proc")
-+        put("/proc/self/fd:/dev/fd", null)
-+        put("/proc/self/fd/0:/dev/stdin", null)
-+        put("/proc/self/fd/1:/dev/stdout", null)
-+        put("/proc/self/fd/2:/dev/stderr", null)
-+        put("/sys:/sys", "/sys:/sys")
-+        put("$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux", "$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux")
-+        put("$rootfs/var/lib/dsh-app/shm:/dev/shm", "$rootfs/var/lib/dsh-app/shm:/dev/shm")
-+        put("/system:/system", "/system:/system")
-+        put("/apex:/apex", "/apex:/apex")
-+        put("/storage/emulated/0:/sdcard", "/storage/emulated/0:/sdcard")
-+        put("/storage:/storage", "/storage:/storage")
-+    }
-+
-+    private fun plan(
-+        rootfs: String,
-+        tawcDir: String,
-+        launcherArgv: List<String>,
-+        hostEnvironment: Map<String, String>,
-+        start: Int,
-+        fixed: Map<String, String?>,
-+    ): Plan {
 +        val envAt = launcherArgv.indexOf("/usr/bin/env")
 +        if (envAt < start || launcherArgv.getOrNull(envAt + 1) != "-i" || envAt + 2 >= launcherArgv.size) throw Unsupported("command")
  
-         val runtimeDir = rootfs.substringBeforeLast('/')
-         // tawcroot binds directories only: /dev becomes a directory of links, file binds become links in it.
-@@ -60,48 +170,68 @@ object TawcrootLaunch {
+-        val runtimeDir = rootfs.substringBeforeLast('/')
+-        // tawcroot binds directories only: /dev becomes a directory of links, file binds become links in it.
+-        val view = DevView("$runtimeDir/dev-view", linkedMapOf<String, String>().apply {
++        val guests = mutableSetOf<String>()
++        // -s：tawcroot 自己开 session（PRoot 走 ProcessBuilder 时也是非 PTY）。
++        val argv = mutableListOf("$tawcDir/$LIBRARY", "-s", "-r", rootfs)
++        fun add(spec: String) {
++            val guest = spec.substringAfter(':').ifEmpty { "/dev" }
++            if (guests.add(guest)) argv += listOf("-b", spec)
++        }
++        val noArgFlags = setOf("--link2symlink", "--kill-on-exit", "--sysvipc", "-L", "-0")
++        var at = start
++        while (at < envAt) {
++            val token = launcherArgv[at]
++            when {
++                token in noArgFlags -> at += 1
++                token == "-b" || token == "--bind" -> {
++                    if (at + 1 >= envAt) throw Unsupported("bind")
++                    resolveBind(launcherArgv[at + 1], rootfs, binds, ::add)
++                    at += 2
++                }
++                token.startsWith("--bind=") -> {
++                    resolveBind(token.substringAfter('='), rootfs, binds, ::add)
++                    at += 1
++                }
++                else -> throw Unsupported("bind")
++            }
++        }
++        argv += "--"
++        // env -i、它的赋值和命令已经准备过，原样透传。
++        argv += launcherArgv.drop(envAt)
++        // proroot/proot 自己的 loader 变量不能进 guest。
++        val environment = hostEnvironment.filterKeys {
++            !it.startsWith("PROOT_") && !it.startsWith("PROROOT_") && it != "LD_LIBRARY_PATH"
++        }
++        return Plan(argv, environment, "$rootfs/root", view)
++    }
++
++    /** tawcroot 只挂目录：/dev 由链接目录代表，文件类绑点变成它里面的链接。 */
++    private fun devView(rootfs: String): DevView {
++        val directory = "${rootfs.substringBeforeLast('/')}/dev-view"
++        return DevView(directory, linkedMapOf<String, String>().apply {
+             DEVICES.filter { File("/dev", it).exists() }.forEach { put(it, "/dev/$it") }
+             put("random", "/dev/urandom")
+-            // Resolved in the calling process, not when tawcroot opens bind sources.
++            // 在调用进程里解析，tawcroot 打开绑点源时不解析。
+             put("fd", "/proc/self/fd")
+             put("stdin", "/proc/self/fd/0")
              put("stdout", "/proc/self/fd/1")
              put("stderr", "/proc/self/fd/2")
          })
@@ -12359,45 +12350,11 @@ index 0ca549f69..2b0988a56 100644
 -            "/apex" to "/apex:/apex",
 -        )
 -        val remaining = fixed.keys.toMutableSet()
-+        val resolved = linkedMapOf<String, String?>()
-+        for ((key, value) in fixed) {
-+            resolved[key
-+                .replace("EMPTY", "$rootfs/var/lib/dsh-app/empty")
-+                .replace("SHM", "$rootfs/var/lib/dsh-app/shm")] =
-+                value?.replace("@dev", "${view.directory}:/dev")
-+        }
-+        val remaining = resolved.keys.toMutableSet()
-         val guests = mutableSetOf<String>()
-         // Not a PTY: tawcroot makes its own session (-s), like PRoot under ProcessBuilder.
+-        val guests = mutableSetOf<String>()
+-        // Not a PTY: tawcroot makes its own session (-s), like PRoot under ProcessBuilder.
 -        val argv = mutableListOf("$nativeLibraryDir/$LIBRARY", "-s", "-r", rootfs)
 -        var at = prefix.size
-+        val argv = mutableListOf("$tawcDir/$LIBRARY", "-s", "-r", rootfs)
-+        // 无参旗标：可以出现在任意位置，直接跳过。
-+        val flags = setOf("--link2symlink", "--kill-on-exit", "--sysvipc", "-L", "-0")
-+        // 同一个 guest 只挂一次：manifest 自带 /sdcard、/storage，PhoneStorage 又加一遍，
-+        // 重复不是错误，但重复的 -b 交给 tawc 没有意义。
-+        fun addBind(host: String, guest: String, spec: String = "$host:$guest"): Boolean {
-+            if (!guests.add(guest)) return false
-+            argv += listOf("-b", spec)
-+            return true
-+        }
-+        fun bind(value: String) {
-+            if (resolved.containsKey(value)) {
-+                if (!remaining.remove(value)) return
-+                val spec = resolved[value] ?: return
-+                addBind(value.substringBefore(':'), spec.substringAfter(':').ifEmpty { "/dev" }, spec)
-+                return
-+            }
-+            val parts = value.split(':')
-+            if (parts.size !in 1..2 || parts.any { !absolutePath(it) }) throw Unsupported("bind")
-+            val host = parts[0]
-+            val guest = parts.getOrElse(1) { host }
-+            val alias = host == rootfs && guest == rootfs
-+            if (!alias && guest != "/sdcard" && guest != "/storage") throw Unsupported("bind")
-+            addBind(host, guest)
-+        }
-+        var at = start
-         while (at < envAt) {
+-        while (at < envAt) {
 -            if (prootArgv[at] != "-b" || at + 1 >= envAt) throw Unsupported("bind")
 -            val value = prootArgv[at + 1]
 -            if (fixed.containsKey(value)) {
@@ -12412,38 +12369,72 @@ index 0ca549f69..2b0988a56 100644
 -                if (!alias && guest != "/sdcard" && guest != "/storage") throw Unsupported("bind")
 -                if (!guests.add(guest)) throw Unsupported("bind")
 -                argv += listOf("-b", "$host:$guest")
-+            val token = launcherArgv[at]
-+            when {
-+                token in flags -> at += 1
-+                token == "-b" || token == "--bind" -> {
-+                    if (at + 1 >= envAt) throw Unsupported("bind")
-+                    bind(launcherArgv[at + 1])
-+                    at += 2
-+                }
-+                token.startsWith("--bind=") -> {
-+                    bind(token.substringAfter('='))
-+                    at += 1
-+                }
-+                else -> throw Unsupported("bind")
-             }
+-            }
 -            at += 2
++    }
++
++    /**
++     * 一条 `-b` 值 → tawc 的绑点。已知绑点按表映射（null 表示由 dev-view 的链接代表，不传），
++     * rootfs 自映射和手机存储直传，其余一律不支持。
++     */
++    private fun resolveBind(value: String, rootfs: String, binds: Map<String, String?>, add: (String) -> Unit) {
++        if (binds.containsKey(value)) {
++            binds[value]?.let(add)
++            return
          }
 -        if (remaining.isNotEmpty()) throw Unsupported("bind")
-+        // 上游在这里要求"固定绑点必须全部出现"（它的 proot argv 总是带整套）。
-+        // 我们的 argv 不一定带 `/dev` 的裸写法、也不一定带存储绑定，所以只要把出现过的
-+        // 映射出去即可——缺哪个由 tawc 自己按默认处理。
-         argv += "--"
-         // env -i, its assignments and the command are already prepared; pass them through untouched.
+-        argv += "--"
+-        // env -i, its assignments and the command are already prepared; pass them through untouched.
 -        argv += prootArgv.drop(envAt)
 -        val environment = hostEnvironment.filterKeys { !it.startsWith("PROOT_") && it != "LD_LIBRARY_PATH" }
-+        argv += launcherArgv.drop(envAt)
-+        // proroot's own loader variables must not reach the guest under tawcroot.
-+        val environment = hostEnvironment.filterKeys {
-+            !it.startsWith("PROOT_") && !it.startsWith("PROROOT_") && it != "LD_LIBRARY_PATH"
-+        }
-         return Plan(argv, environment, "$rootfs/root", view)
+-        return Plan(argv, environment, "$rootfs/root", view)
++        val parts = value.split(':')
++        if (parts.size !in 1..2 || parts.any { !absolutePath(it) }) throw Unsupported("bind")
++        val host = parts[0]
++        val guest = parts.getOrElse(1) { host }
++        val samePath = host == rootfs && guest == rootfs
++        if (!samePath && guest != "/sdcard" && guest != "/storage") throw Unsupported("bind")
++        add("$host:$guest")
      }
  
++    /** 上游 proot argv 的固定绑点（写法就是它在 argv 里出现的那个样子）。 */
++    private fun prootBinds(rootfs: String, view: DevView): Map<String, String?> = linkedMapOf(
++        "/dev" to "${view.directory}:/dev",
++        "/dev/urandom:/dev/random" to null,
++        "/proc" to "/proc:/proc",
++        "/proc/self/fd:/dev/fd" to null,
++        "/proc/self/fd/0:/dev/stdin" to null,
++        "/proc/self/fd/1:/dev/stdout" to null,
++        "/proc/self/fd/2:/dev/stderr" to null,
++        "/sys" to "/sys:/sys",
++        "$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux" to "$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux",
++        "$rootfs/var/lib/dsh-app/shm:/dev/shm" to "$rootfs/var/lib/dsh-app/shm:/dev/shm",
++        "/system" to "/system:/system",
++        "/apex" to "/apex:/apex",
++    )
++
++    /** 我们 proroot argv 的固定绑点：每条本来就写成 `host:guest`。 */
++    private fun prorootBinds(rootfs: String, view: DevView): Map<String, String?> = linkedMapOf(
++        "/dev" to "${view.directory}:/dev",
++        "/dev:/dev" to "${view.directory}:/dev",
++        "/dev/urandom:/dev/random" to null,
++        "/proc:/proc" to "/proc:/proc",
++        "/proc/self/fd:/dev/fd" to null,
++        "/proc/self/fd/0:/dev/stdin" to null,
++        "/proc/self/fd/1:/dev/stdout" to null,
++        "/proc/self/fd/2:/dev/stderr" to null,
++        "/sys:/sys" to "/sys:/sys",
++        "$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux" to "$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux",
++        "$rootfs/var/lib/dsh-app/shm:/dev/shm" to "$rootfs/var/lib/dsh-app/shm:/dev/shm",
++        "/system:/system" to "/system:/system",
++        "/apex:/apex" to "/apex:/apex",
++        "/storage/emulated/0:/sdcard" to "/storage/emulated/0:/sdcard",
++        "/storage:/storage" to "/storage:/storage",
++    )
++
+     /** (Re)creates the dev view's links; nothing else lives in that directory. */
+     fun writeDevView(view: DevView) {
+         val dir = File(view.directory)
 diff --git a/app/android/app/src/main/res/values-zh/i18n_strings.xml b/app/android/app/src/main/res/values-zh/i18n_strings.xml
 index 3ab093218..d62413621 100644
 --- a/app/android/app/src/main/res/values-zh/i18n_strings.xml
@@ -13373,7 +13364,7 @@ index 86f03524d..e9b058622 100644
      'visualReplies': s.visualReplies,
    };
 diff --git a/app/lib/l10n/app_en.arb b/app/lib/l10n/app_en.arb
-index 9bc2ce7aa..d1fa36f4c 100644
+index 9bc2ce7aa..6589e077b 100644
 --- a/app/lib/l10n/app_en.arb
 +++ b/app/lib/l10n/app_en.arb
 @@ -3,8 +3,8 @@
@@ -13801,6 +13792,15 @@ index 9bc2ce7aa..d1fa36f4c 100644
    "phoneLaunchTawcroot": "tawcroot",
    "phoneTawcLaunchFailed": "tawcroot failed to start",
    "phoneTawcUnsupported": "This start’s settings aren’t supported by tawcroot yet, compatible launch for now",
+@@ -4673,7 +4687,7 @@
+   "phoneLaunchFailureReason": "Last failure",
+   "phoneReturnCompatible": "Use compatible launch",
+   "phoneLaunchDirect": "Direct launch",
+-  "phoneLaunchCompatible": "Compatible launch",
++  "phoneLaunchCompatible": "Compatible launch (proroot)",
+   "phoneDirectIncompatibleFiles": "Plugin files not tidied yet, compatible launch for now",
+   "phoneDirectNotEnoughSpace": "Not enough storage, compatible launch for now",
+   "phoneDirectMigrationFailed": "File tidy-up unfinished, compatible launch for now",
 @@ -4682,9 +4696,9 @@
    "phoneLaunchExited": "Exit code {code}",
    "phoneDndManualConnect": "Connect by port",
@@ -14528,7 +14528,7 @@ index 9bc2ce7aa..d1fa36f4c 100644
    "workshopUpdateTo": "Update to {version}",
    "workshopInstalledWithdrawn": "The version you installed has been withdrawn. It still works; update if a newer version is listed, otherwise consider removing it.",
 diff --git a/app/lib/l10n/app_zh.arb b/app/lib/l10n/app_zh.arb
-index 536a9e449..2433a905a 100644
+index 536a9e449..65caebd33 100644
 --- a/app/lib/l10n/app_zh.arb
 +++ b/app/lib/l10n/app_zh.arb
 @@ -3,8 +3,8 @@
@@ -14963,6 +14963,15 @@ index 536a9e449..2433a905a 100644
    "phoneLaunchTawcroot": "tawcroot",
    "phoneTawcLaunchFailed": "tawcroot 未启动成功",
    "phoneTawcUnsupported": "这次的启动参数 tawcroot 还不支持，暂用兼容启动",
+@@ -8594,7 +8622,7 @@
+   "phoneLaunchFailureReason": "上次启动失败",
+   "phoneReturnCompatible": "切回兼容启动",
+   "phoneLaunchDirect": "直接启动",
+-  "phoneLaunchCompatible": "兼容启动",
++  "phoneLaunchCompatible": "兼容启动（proroot）",
+   "phoneDirectIncompatibleFiles": "插件文件待整理，暂用兼容启动",
+   "phoneDirectNotEnoughSpace": "空间不足，暂用兼容启动",
+   "phoneDirectMigrationFailed": "文件整理未完成，暂用兼容启动",
 @@ -8610,9 +8638,9 @@
    },
    "phoneDndManualConnect": "按端口连接",
@@ -16276,7 +16285,7 @@ index 6405fcdf7..7ef2fd115 100644
 +  "phonePrivilegedRootRiskBody": "root 管理器（Magisk、KernelSU 或 APatch）会弹窗问你。允许后，DSH Go Plus 以 root 运行自己的后台服务；只有打开「保持 root 通道」，断开或重启后才会自己再去申请。"
  }
 diff --git a/app/lib/l10n/parts/phone_en.arb b/app/lib/l10n/parts/phone_en.arb
-index 53dd63403..a982c0857 100644
+index 53dd63403..dec6ca93e 100644
 --- a/app/lib/l10n/parts/phone_en.arb
 +++ b/app/lib/l10n/parts/phone_en.arb
 @@ -21,7 +21,7 @@
@@ -16534,6 +16543,15 @@ index 53dd63403..a982c0857 100644
    "phoneLaunchTawcroot": "tawcroot",
    "phoneTawcLaunchFailed": "tawcroot failed to start",
    "phoneTawcUnsupported": "This start’s settings aren’t supported by tawcroot yet, compatible launch for now",
+@@ -470,7 +470,7 @@
+   "phoneLaunchFailureReason": "Last failure",
+   "phoneReturnCompatible": "Use compatible launch",
+   "phoneLaunchDirect": "Direct launch",
+-  "phoneLaunchCompatible": "Compatible launch",
++  "phoneLaunchCompatible": "Compatible launch (proroot)",
+   "phoneDirectIncompatibleFiles": "Plugin files not tidied yet, compatible launch for now",
+   "phoneDirectNotEnoughSpace": "Not enough storage, compatible launch for now",
+   "phoneDirectMigrationFailed": "File tidy-up unfinished, compatible launch for now",
 @@ -486,9 +486,9 @@
    },
    "phoneDndManualConnect": "Connect by port",
@@ -16708,7 +16726,7 @@ index 0f54347fc..e92e4f5f6 100644
    "phoneKeepWaiting": "等通道可用后再连",
    "phoneKeepWaitingService": "等所选服务运行后再连",
 diff --git a/app/lib/l10n/parts/phone_zh.arb b/app/lib/l10n/parts/phone_zh.arb
-index 7154ef27a..5e5a0eb60 100644
+index 7154ef27a..3aeb1b36d 100644
 --- a/app/lib/l10n/parts/phone_zh.arb
 +++ b/app/lib/l10n/parts/phone_zh.arb
 @@ -38,7 +38,7 @@
@@ -16966,6 +16984,15 @@ index 7154ef27a..5e5a0eb60 100644
    "phoneLaunchTawcroot": "tawcroot",
    "phoneTawcLaunchFailed": "tawcroot 未启动成功",
    "phoneTawcUnsupported": "这次的启动参数 tawcroot 还不支持，暂用兼容启动",
+@@ -685,7 +685,7 @@
+   "phoneLaunchFailureReason": "上次启动失败",
+   "phoneReturnCompatible": "切回兼容启动",
+   "phoneLaunchDirect": "直接启动",
+-  "phoneLaunchCompatible": "兼容启动",
++  "phoneLaunchCompatible": "兼容启动（proroot）",
+   "phoneDirectIncompatibleFiles": "插件文件待整理，暂用兼容启动",
+   "phoneDirectNotEnoughSpace": "空间不足，暂用兼容启动",
+   "phoneDirectMigrationFailed": "文件整理未完成，暂用兼容启动",
 @@ -701,9 +701,9 @@
    },
    "phoneDndManualConnect": "按端口连接",
