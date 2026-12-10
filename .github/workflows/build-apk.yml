@@ -111,6 +111,21 @@ jobs:
           PY
           ls -la "$RT/assets/runtime" "$RT/jniLibs/arm64-v8a"
       # —— 缓存：NDK/CMake 与 Gradle 依赖每次重建都要重新下载，占掉约 4 分钟 ——
+      # 可选启动方式：tawcroot（硬链接启动，比兼容启动快约 3 倍）。
+      # 我们的兼容启动是 proroot，TawcrootLaunch.prepare 会把它映射成 tawc 的 binds。
+      - name: Build libtawcroot.so (opt-in tawcroot launcher)
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c "import json;print(json.load(open('runtime/tawcroot/source.json'))['ndkVersion'])")
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ndk $VERSION under $SDK"
+          if [ ! -d "$SDK/ndk/$VERSION" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$VERSION" > /tmp/ndk.log 2>&1 \
+              || { tail -40 /tmp/ndk.log; exit 1; }
+          fi
+          python3 runtime/tawcroot/build.py --ndk "$SDK/ndk/$VERSION"
+          ls -la runtime/out-tawcroot/jniLibs/arm64-v8a/
+          test -f runtime/out-tawcroot/jniLibs/arm64-v8a/libtawcroot.so
       - name: Cache Android NDK and CMake
         uses: actions/cache@v4
         with:
@@ -206,6 +221,11 @@ jobs:
           flutter build apk --release --flavor arm64 --target-platform android-arm64 \
             --build-name 1.8.1 --build-number 108010001 \
             --dart-define=DSH_APP_VERSION=1.8.1+108010001
+      - name: Check the APK carries libtawcroot.so
+        run: |
+          set -euo pipefail
+          unzip -l app/build/app/outputs/flutter-apk/app-arm64-release.apk | grep -E 'lib/arm64-v8a/(libtawcroot|libproroot|libtalloc|libandroid-shmem)\.so'
+          unzip -l app/build/app/outputs/flutter-apk/app-arm64-release.apk | grep -q 'lib/arm64-v8a/libtawcroot.so'
       - uses: actions/upload-artifact@v4
         with:
           name: dsh-go-arm64-release
