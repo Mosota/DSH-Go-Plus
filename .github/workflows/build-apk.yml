@@ -120,7 +120,8 @@ jobs:
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           echo "ndk $VERSION under $SDK"
           if [ ! -d "$SDK/ndk/$VERSION" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$VERSION" > /tmp/ndk.log 2>&1 \
+            # 不要 `yes | sdkmanager`：在 pipefail 下 yes 被 SIGPIPE 打死会让整步失败。
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$VERSION" < /dev/null > /tmp/ndk.log 2>&1 \
               || { tail -40 /tmp/ndk.log; exit 1; }
           fi
           python3 runtime/tawcroot/build.py --ndk "$SDK/ndk/$VERSION"
