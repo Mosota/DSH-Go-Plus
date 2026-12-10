@@ -12199,7 +12199,7 @@ index b82314844..264101aeb 100644
                  if (error == null) result.success(null) else result.error(runtimeErrorCode(error, "reset_failed"), error.message, null)
              }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
-index 0ca549f69..1a620926b 100644
+index 0ca549f69..0e90f04ed 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 @@ -31,6 +31,47 @@ object TawcrootLaunch {
@@ -12340,7 +12340,7 @@ index 0ca549f69..1a620926b 100644
  
          val runtimeDir = rootfs.substringBeforeLast('/')
          // tawcroot binds directories only: /dev becomes a directory of links, file binds become links in it.
-@@ -60,48 +170,59 @@ object TawcrootLaunch {
+@@ -60,48 +170,61 @@ object TawcrootLaunch {
              put("stdout", "/proc/self/fd/1")
              put("stderr", "/proc/self/fd/2")
          })
@@ -12421,7 +12421,10 @@ index 0ca549f69..1a620926b 100644
              }
 -            at += 2
          }
-         if (remaining.isNotEmpty()) throw Unsupported("bind")
+-        if (remaining.isNotEmpty()) throw Unsupported("bind")
++        // 上游在这里要求"固定绑点必须全部出现"（它的 proot argv 总是带整套）。
++        // 我们的 argv 不一定带 `/dev` 的裸写法、也不一定带存储绑定，所以只要把出现过的
++        // 映射出去即可——缺哪个由 tawc 自己按默认处理。
          argv += "--"
          // env -i, its assignments and the command are already prepared; pass them through untouched.
 -        argv += prootArgv.drop(envAt)
