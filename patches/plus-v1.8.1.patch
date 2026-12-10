@@ -19742,7 +19742,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..176f0894c 100644
+index 4359651d2..aadfb515d 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -19751,15 +19751,7 @@ index 4359651d2..176f0894c 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -69,7 +71,6 @@ class AttachButton extends StatelessWidget {
-             ),
-           ),
-         ),
--      ),
-     );
-   }
- }
-@@ -473,20 +474,30 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,20 +475,30 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -19800,7 +19792,7 @@ index 4359651d2..176f0894c 100644
      ),
    );
  }
-@@ -505,6 +516,16 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -505,6 +517,16 @@ class _ImageViewerState extends State<_ImageViewer> {
    late int _page = widget.initialPage;
    final _loads = <int, Future<ImageProvider>>{};
  
@@ -19817,7 +19809,7 @@ index 4359651d2..176f0894c 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -543,6 +564,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,6 +565,8 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -19826,7 +19818,7 @@ index 4359651d2..176f0894c 100644
              errorBuilder: (_, _, _) => _placeholder(index, failed: true),
            ),
          );
-@@ -564,7 +587,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -564,7 +588,8 @@ class _ImageViewerState extends State<_ImageViewer> {
      return Theme(
        data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
        child: Scaffold(
@@ -19836,7 +19828,7 @@ index 4359651d2..176f0894c 100644
          body: AnnotatedRegion<SystemUiOverlayStyle>(
            value: SystemUiOverlayStyle.light.copyWith(
              statusBarColor: Colors.transparent,
-@@ -577,7 +601,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -577,7 +602,10 @@ class _ImageViewerState extends State<_ImageViewer> {
                    itemCount: widget.images.length,
                    initialPage: widget.initialPage,
                    itemBuilder: _picture,
@@ -19848,14 +19840,6 @@ index 4359651d2..176f0894c 100644
                    onTap: () => Navigator.of(context).maybePop(),
                    onLongPress: _menu,
                  ),
-@@ -629,6 +656,7 @@ class _ImageViewerState extends State<_ImageViewer> {
-           ),
-         ),
-       ),
-+      ),
-     );
-   }
- }
 diff --git a/app/lib/ui/chat/widgets/image_gallery.dart b/app/lib/ui/chat/widgets/image_gallery.dart
 index 1d1537a05..3f6ec8281 100644
 --- a/app/lib/ui/chat/widgets/image_gallery.dart
