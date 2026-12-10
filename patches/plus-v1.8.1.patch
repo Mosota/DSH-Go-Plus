@@ -11181,6 +11181,34 @@ index 3b9d192da..1affda520 100644
  
      fun loaderPath(abi: String): String = when (abi) {
          "arm64-v8a" -> "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt
+index c0b524794..a26ff6c85 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt
+@@ -92,7 +92,7 @@ class DshProcess(
+         check(process == null) { "already started" }
+         // tawcroot wins over Direct when both are on; like Direct it needs PRoot's fake hard links gone.
+         val tawcWanted = tawcEngine && !safe
+-        val tawcMissing = if (tawcWanted) TawcrootLaunch.unavailable(context.applicationInfo.nativeLibraryDir, android.os.Build.VERSION.SDK_INT) else null
++        val tawcMissing = if (tawcWanted) TawcrootLaunch.unavailable(context) else null
+         val tawcReady = tawcWanted && !tawcFailed && tawcMissing == null
+         var selection = if (tawcReady) DirectLaunch.select(rootfs, requested = true, safe = false)
+             else DirectLaunch.select(rootfs, directEngine, safe, directFailed)
+@@ -184,7 +184,13 @@ class DshProcess(
+         manifest.launchEnv.forEach { (k, v) -> env[k] = expand(v) }
+         if (!guestEnvPlaced) env.putAll(effectiveGuestEnv)
+         val tawcPlan = if (!tawc) null else try {
+-            TawcrootLaunch.prepare(rootfs.canonicalPath, context.applicationInfo.nativeLibraryDir, argv, env.toMap())
++            TawcrootLaunch.prepare(
++                rootfs.canonicalPath,
++                context.applicationInfo.nativeLibraryDir,
++                argv,
++                env.toMap(),
++                tawcDir = TawcrootLaunch.libraryDir(context) ?: context.applicationInfo.nativeLibraryDir,
++            )
+         } catch (e: TawcrootLaunch.Unsupported) {
+             listener.onLog("[dsh-app] tawcroot fallback: ${e.message}; compatible launch this time", "system")
+             tawc = false
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 index 1c0f37175..03a3374b0 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
@@ -11886,7 +11914,7 @@ index 000000000..87d3e9ebd
 +    }
 +}
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
-index 9a8132698..d7d86478f 100644
+index 9a8132698..a82e4e68e 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
 @@ -57,6 +57,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
@@ -11897,7 +11925,24 @@ index 9a8132698..d7d86478f 100644
      private val workspaceRecovery = WorkspaceRecoveryMode(prefs.getBoolean(K_WORKSPACE_RECOVERY, false))
      private val serviceRecovery = RuntimeServiceRecovery(
          RuntimeServiceRecovery.Snapshot.decode(prefs.getInt(K_SERVICE_RECOVERY, -1)),
-@@ -367,7 +368,14 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -199,6 +200,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+             "directEngineFallbackReason" to lastLaunch?.fallbackReason,
+             "tawcEngineEnabled" to tawc.enabled,
+             "tawcEngineAvailable" to tawc.available,
++            "tawcEngineUnavailableReason" to tawcEngineUnavailable(),
+             "tawcEngineActive" to (process?.executionMode == "tawcroot"),
+             "tawcRecoveryAvailable" to (failure?.prootCompatibilityFailure == true && !currentModeSafe() &&
+                 tawc.saved != true && tawc.available),
+@@ -229,7 +231,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+         )
+     }
+     private fun tawcEngineUnavailable(): String? =
+-        TawcrootLaunch.unavailable(app.applicationInfo.nativeLibraryDir, android.os.Build.VERSION.SDK_INT)
++        TawcrootLaunch.unavailable(app)
+ 
+     private fun directEngineAvailable(): Boolean = runCatching {
+         manifest.raw.optJSONObject("directEngine")?.optInt("schema") == 2
+@@ -367,7 +369,14 @@ class RuntimeController private constructor(private val app: Context) : DshProce
              return onDone(null)
          }
          if (process != null || resetting || phase in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING)) {
@@ -11913,7 +11958,7 @@ index 9a8132698..d7d86478f 100644
          }
          setPhase(Phase.INSTALLING)
          worker.execute {
-@@ -702,6 +710,20 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -702,6 +711,20 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                      log("[dsh-app] completed engine cleanup failed: ${e.message}", "system")
                  }
                  noteDns(GuestSetup.writeResolvConf(app, installer.rootfs), DnsConfigSource.START)
@@ -11934,7 +11979,7 @@ index 9a8132698..d7d86478f 100644
                  val storage = pendingPhoneStorage && PhoneStorage.isGranted(app) && PhoneStorage.binds().isNotEmpty()
                  PhoneStorage.syncShortcut(installer.rootfs, storage)
                  // Phone control: bridge up and guest files written before DSH starts; off in safe mode.
-@@ -722,6 +744,49 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -722,6 +745,49 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                  val env = LinkedHashMap<String, String>()
                  env["TZ"] = java.util.TimeZone.getDefault().id
                  env.putAll(pendingEnv)
@@ -11984,7 +12029,7 @@ index 9a8132698..d7d86478f 100644
                  workspaceRecovery.applyEnvironment(env)
                  PerformancePolicy.applyEngineEnvironment(app, env, manifest.launchArgv, manifest.launchEnv)
                  if (safe) {
-@@ -1387,7 +1452,39 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -1387,7 +1453,39 @@ class RuntimeController private constructor(private val app: Context) : DshProce
          }
      }
  
@@ -12147,15 +12192,69 @@ index b82314844..264101aeb 100644
                  if (error == null) result.success(null) else result.error(runtimeErrorCode(error, "reset_failed"), error.message, null)
              }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
-index 0ca549f69..71b60b7a4 100644
+index 0ca549f69..1afcb9250 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
-@@ -39,15 +39,79 @@ object TawcrootLaunch {
+@@ -31,6 +31,47 @@ object TawcrootLaunch {
+         else -> null
+     }
+ 
++    /**
++     * 库所在的目录，找不到就返回 null。
++     *
++     * 正常情况下它在 [Context.getApplicationInfo] 的 nativeLibraryDir 里（我们的包是
++     * extractNativeLibs=true）。但有些安装器/ROM 不会把 native 库解出来，此时直接从
++     * APK 里解一份到 files 目录自己用——否则开关永远是"未捆绑"。
++     */
++    fun libraryDir(context: android.content.Context): String? {
++        val natives = context.applicationInfo.nativeLibraryDir
++        if (natives != null && File(natives, LIBRARY).isFile) return natives
++        val cached = File(context.filesDir, "tawc-lib").apply { mkdirs() }
++        val target = File(cached, LIBRARY)
++        if (target.isFile && target.length() > 0) return cached.absolutePath
++        val entry = "lib/" + android.os.Build.SUPPORTED_ABIS.firstOrNull { abi ->
++            runCatching {
++                java.util.zip.ZipFile(context.applicationInfo.sourceDir).use { it.getEntry("lib/$abi/$LIBRARY") != null }
++            }.getOrDefault(false)
++        }.orEmpty()
++        if (entry == "lib/") return null
++        val wrote = runCatching {
++            java.util.zip.ZipFile(context.applicationInfo.sourceDir).use { zip ->
++                val e = zip.getEntry(entry) ?: return@use false
++                zip.getInputStream(e).use { input -> target.outputStream().use { output -> input.copyTo(output) } }
++                true
++            }
++        }.getOrDefault(false)
++        if (!wrote || target.length() <= 0) {
++            runCatching { target.delete() }
++            return null
++        }
++        runCatching { target.setExecutable(true, false) }
++        return cached.absolutePath
++    }
++
++    /** 只在"这个包到底带不带 tawcroot"这一层判可用性：位置由 [libraryDir] 决定。 */
++    fun unavailable(context: android.content.Context): String? = when {
++        android.os.Build.VERSION.SDK_INT < 29 -> API_TOO_OLD
++        libraryDir(context) == null -> NOT_BUNDLED
++        else -> null
++    }
++
+     // Device nodes an Android app can stat but not list (/dev is not readable there).
+     private val DEVICES = listOf("null", "zero", "full", "urandom", "tty", "ptmx", "pts")
+ 
+@@ -39,15 +80,85 @@ object TawcrootLaunch {
       * tawcroot. Only the runtime's fixed binds, the rootfs alias and phone storage are
       * understood; anything else is [Unsupported] and the caller stays on PRoot.
       */
 -    fun prepare(rootfs: String, nativeLibraryDir: String, prootArgv: List<String>, hostEnvironment: Map<String, String>): Plan {
-+    fun prepare(rootfs: String, nativeLibraryDir: String, launcherArgv: List<String>, hostEnvironment: Map<String, String>): Plan {
++    fun prepare(
++        rootfs: String,
++        nativeLibraryDir: String,
++        launcherArgv: List<String>,
++        hostEnvironment: Map<String, String>,
++        tawcDir: String = nativeLibraryDir,
++    ): Plan {
          if (!absolutePath(rootfs) || rootfs.lastIndexOf('/') == 0 || !absolutePath(nativeLibraryDir)) throw Unsupported("path")
 -        val prefix = listOf(
 +        val prootPrefix = listOf(
@@ -12170,12 +12269,12 @@ index 0ca549f69..71b60b7a4 100644
 +        )
 +        return when {
 +            launcherArgv.take(prootPrefix.size) == prootPrefix -> plan(
-+                rootfs, nativeLibraryDir, launcherArgv, hostEnvironment, start = prootPrefix.size, tail = null,
++                rootfs, tawcDir, launcherArgv, hostEnvironment, start = prootPrefix.size, tail = null,
 +                fixed = prootFixed(),
 +            )
 +            // 本 fork 的兼容启动是 proroot（用户要求），argv 形状和上游 proot 不同，这里单独认一套。
 +            launcherArgv.take(prorootPrefix.size) == prorootPrefix -> plan(
-+                rootfs, nativeLibraryDir, launcherArgv, hostEnvironment, start = prorootPrefix.size, tail = "--link2symlink",
++                rootfs, tawcDir, launcherArgv, hostEnvironment, start = prorootPrefix.size, tail = "--link2symlink",
 +                fixed = prorootFixed(rootfs),
 +            )
 +            else -> throw Unsupported("prefix")
@@ -12218,7 +12317,7 @@ index 0ca549f69..71b60b7a4 100644
 +
 +    private fun plan(
 +        rootfs: String,
-+        nativeLibraryDir: String,
++        tawcDir: String,
 +        launcherArgv: List<String>,
 +        hostEnvironment: Map<String, String>,
 +        start: Int,
@@ -12235,7 +12334,7 @@ index 0ca549f69..71b60b7a4 100644
  
          val runtimeDir = rootfs.substringBeforeLast('/')
          // tawcroot binds directories only: /dev becomes a directory of links, file binds become links in it.
-@@ -60,31 +124,24 @@ object TawcrootLaunch {
+@@ -60,31 +171,24 @@ object TawcrootLaunch {
              put("stdout", "/proc/self/fd/1")
              put("stderr", "/proc/self/fd/2")
          })
@@ -12264,12 +12363,13 @@ index 0ca549f69..71b60b7a4 100644
 +        val remaining = resolved.keys.toMutableSet()
          val guests = mutableSetOf<String>()
          // Not a PTY: tawcroot makes its own session (-s), like PRoot under ProcessBuilder.
-         val argv = mutableListOf("$nativeLibraryDir/$LIBRARY", "-s", "-r", rootfs)
+-        val argv = mutableListOf("$nativeLibraryDir/$LIBRARY", "-s", "-r", rootfs)
 -        var at = prefix.size
 -        while (at < envAt) {
 -            if (prootArgv[at] != "-b" || at + 1 >= envAt) throw Unsupported("bind")
 -            val value = prootArgv[at + 1]
 -            if (fixed.containsKey(value)) {
++        val argv = mutableListOf("$tawcDir/$LIBRARY", "-s", "-r", rootfs)
 +        var at = start
 +        while (at < bindsEnd) {
 +            if (launcherArgv[at] != "-b" || at + 1 >= bindsEnd) throw Unsupported("bind")
@@ -12281,7 +12381,7 @@ index 0ca549f69..71b60b7a4 100644
              } else {
                  val parts = value.split(':')
                  if (parts.size !in 1..2 || parts.any { !absolutePath(it) }) throw Unsupported("bind")
-@@ -100,8 +157,11 @@ object TawcrootLaunch {
+@@ -100,8 +204,11 @@ object TawcrootLaunch {
          if (remaining.isNotEmpty()) throw Unsupported("bind")
          argv += "--"
          // env -i, its assignments and the command are already prepared; pass them through untouched.
@@ -18812,10 +18912,44 @@ index f1a3bcfda..3c7564403 100644
 +  return const <String, bool>{};
 +}
 diff --git a/app/lib/runtime/runtime_bridge.dart b/app/lib/runtime/runtime_bridge.dart
-index 8aa7174b4..9c2a2adfd 100644
+index 8aa7174b4..ab52309ae 100644
 --- a/app/lib/runtime/runtime_bridge.dart
 +++ b/app/lib/runtime/runtime_bridge.dart
-@@ -861,6 +861,19 @@ class RuntimeBridge {
+@@ -201,6 +201,7 @@ class RuntimeStatus {
+     this.directEngineFallbackReason,
+     this.tawcEngineEnabled = false,
+     this.tawcEngineAvailable = false,
++    this.tawcEngineUnavailableReason,
+     this.tawcEngineActive = false,
+     this.tawcRecoveryAvailable = false,
+     this.currentExecutionMode,
+@@ -284,6 +285,9 @@ class RuntimeStatus {
+   /// The tawcroot launch, on by default (native `TawcrootLaunch`); one of it and Direct is on at most.
+   final bool tawcEngineEnabled;
+   final bool tawcEngineAvailable;
++
++  /// `tawcrootApiTooOld` / `tawcrootNotBundled`; null 表示可用。
++  final String? tawcEngineUnavailableReason;
+   final bool tawcEngineActive;
+ 
+   /// Android can offer the opt-in launcher for the most recent PRoot failure.
+@@ -327,6 +331,7 @@ class RuntimeStatus {
+     'directEngineFallbackReason': directEngineFallbackReason,
+     'tawcEngineEnabled': tawcEngineEnabled,
+     'tawcEngineAvailable': tawcEngineAvailable,
++    'tawcEngineUnavailableReason': tawcEngineUnavailableReason,
+     'tawcEngineActive': tawcEngineActive,
+     'currentExecutionMode': currentExecutionMode,
+     'launchSelectedMode': launchSelectedMode,
+@@ -385,6 +390,7 @@ class RuntimeStatus {
+     directEngineFallbackReason: map['directEngineFallbackReason'] as String?,
+     tawcEngineEnabled: map['tawcEngineEnabled'] == true,
+     tawcEngineAvailable: map['tawcEngineAvailable'] == true,
++    tawcEngineUnavailableReason: map['tawcEngineUnavailableReason'] as String?,
+     tawcEngineActive: map['tawcEngineActive'] == true,
+     tawcRecoveryAvailable: map['tawcRecoveryAvailable'] == true,
+     currentExecutionMode: map['currentExecutionMode'] as String?,
+@@ -861,6 +867,19 @@ class RuntimeBridge {
    Future<void> resetAndReinstall({ResetKeep keep = const ResetKeep()}) =>
        _methods.invokeMethod<void>('reset', {'keep': keep.wire, 'reinstall': true});
  
@@ -22690,30 +22824,26 @@ index 000000000..0bb0b67ea
 +  }
 +}
 diff --git a/app/lib/ui/settings/direct_engine_settings.dart b/app/lib/ui/settings/direct_engine_settings.dart
-index 33d346519..4b807a6f9 100644
+index 33d346519..693fa709c 100644
 --- a/app/lib/ui/settings/direct_engine_settings.dart
 +++ b/app/lib/ui/settings/direct_engine_settings.dart
-@@ -87,12 +87,14 @@ class _DirectEngineSettingsState extends ConsumerState<DirectEngineSettings> {
+@@ -87,9 +87,15 @@ class _DirectEngineSettingsState extends ConsumerState<DirectEngineSettings> {
            value: status.directEngineEnabled,
            onChanged: enabled ? _change : null,
          ),
--        SettingsSwitchTile(
--          title: l10n.phoneTawcEngine,
++        // 一直显示：点不动时副标题写明原因（"未捆绑" / "系统太旧"），不然用户只会看到它消失。
+         SettingsSwitchTile(
+           title: l10n.phoneTawcEngine,
 -          subtitle: tawcHint,
--          value: status.tawcEngineEnabled,
--          onChanged: tawcEnabled ? _changeTawc : null,
--        ),
-+        // 这个包不带 libtawcroot.so 时它永远点不动，不如不显示（提示里已经写明原因）。
-+        if (status.tawcEngineAvailable || status.tawcEngineEnabled)
-+          SettingsSwitchTile(
-+            title: l10n.phoneTawcEngine,
-+            subtitle: tawcHint,
-+            value: status.tawcEngineEnabled,
-+            onChanged: tawcEnabled ? _changeTawc : null,
-+          ),
-       ],
-     );
-   }
++          subtitle: status.tawcEngineAvailable
++              ? tawcHint
++              : switch (status.tawcEngineUnavailableReason) {
++                  'tawcrootApiTooOld' => l10n.phoneTawcUnavailable,
++                  _ => '这个安装包不含 libtawcroot.so（tawcrootNotBundled）',
++                },
+           value: status.tawcEngineEnabled,
+           onChanged: tawcEnabled ? _changeTawc : null,
+         ),
 diff --git a/app/lib/ui/settings/index/settings_pages.dart b/app/lib/ui/settings/index/settings_pages.dart
 index 07cd68d47..e2dcba614 100644
 --- a/app/lib/ui/settings/index/settings_pages.dart
