@@ -12146,6 +12146,155 @@ index b82314844..264101aeb 100644
              "reset" -> controller.reset(ResetKeep.fromWire(call.argument<List<String>>("keep").orEmpty())) { error ->
                  if (error == null) result.success(null) else result.error(runtimeErrorCode(error, "reset_failed"), error.message, null)
              }
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
+index 0ca549f69..71b60b7a4 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
+@@ -39,15 +39,79 @@ object TawcrootLaunch {
+      * tawcroot. Only the runtime's fixed binds, the rootfs alias and phone storage are
+      * understood; anything else is [Unsupported] and the caller stays on PRoot.
+      */
+-    fun prepare(rootfs: String, nativeLibraryDir: String, prootArgv: List<String>, hostEnvironment: Map<String, String>): Plan {
++    fun prepare(rootfs: String, nativeLibraryDir: String, launcherArgv: List<String>, hostEnvironment: Map<String, String>): Plan {
+         if (!absolutePath(rootfs) || rootfs.lastIndexOf('/') == 0 || !absolutePath(nativeLibraryDir)) throw Unsupported("path")
+-        val prefix = listOf(
++        val prootPrefix = listOf(
+             "$nativeLibraryDir/libproot.so", "--kill-on-exit", "--link2symlink",
+             "--sysvipc", "-L", "-0", "--rootfs=$rootfs", "--cwd=/root",
+         )
+-        if (prootArgv.take(prefix.size) != prefix) throw Unsupported("prefix")
+-        val envAt = prootArgv.indexOf("/usr/bin/env")
+-        if (envAt < prefix.size || prootArgv.getOrNull(envAt + 1) != "-i" || envAt + 2 >= prootArgv.size) throw Unsupported("command")
++        val prorootPrefix = listOf(
++            "$nativeLibraryDir/libproroot.so", "--static-loader", "-r", rootfs, "-0", "-w", "/root",
++        )
++        return when {
++            launcherArgv.take(prootPrefix.size) == prootPrefix -> plan(
++                rootfs, nativeLibraryDir, launcherArgv, hostEnvironment, start = prootPrefix.size, tail = null,
++                fixed = prootFixed(),
++            )
++            // 本 fork 的兼容启动是 proroot（用户要求），argv 形状和上游 proot 不同，这里单独认一套。
++            launcherArgv.take(prorootPrefix.size) == prorootPrefix -> plan(
++                rootfs, nativeLibraryDir, launcherArgv, hostEnvironment, start = prorootPrefix.size, tail = "--link2symlink",
++                fixed = prorootFixed(rootfs),
++            )
++            else -> throw Unsupported("prefix")
++        }
++    }
++
++    /** Upstream's PRoot argv: fixed binds expressed exactly as they appear there. */
++    private fun prootFixed(): Map<String, String?> = linkedMapOf(
++        "/dev" to "@dev",
++        "/dev/urandom:/dev/random" to null,
++        "/proc" to "/proc:/proc",
++        "/proc/self/fd:/dev/fd" to null,
++        "/proc/self/fd/0:/dev/stdin" to null,
++        "/proc/self/fd/1:/dev/stdout" to null,
++        "/proc/self/fd/2:/dev/stderr" to null,
++        "/sys" to "/sys:/sys",
++        "EMPTY:/sys/fs/selinux" to "EMPTY:/sys/fs/selinux",
++        "SHM:/dev/shm" to "SHM:/dev/shm",
++        "/system" to "/system:/system",
++        "/apex" to "/apex:/apex",
++    )
++
++    /** Our proroot argv: every bind is already `host:guest`, /dev included. */
++    private fun prorootFixed(rootfs: String): Map<String, String?> = linkedMapOf(
++        "/dev:/dev" to "@dev",
++        "/dev/urandom:/dev/random" to null,
++        "/proc:/proc" to null,
++        "/proc/self/fd:/dev/fd" to null,
++        "/proc/self/fd/0:/dev/stdin" to null,
++        "/proc/self/fd/1:/dev/stdout" to null,
++        "/proc/self/fd/2:/dev/stderr" to null,
++        "/sys:/sys" to null,
++        "$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux" to null,
++        "$rootfs/var/lib/dsh-app/shm:/dev/shm" to null,
++        "/system:/system" to null,
++        "/apex:/apex" to null,
++        "/storage/emulated/0:/sdcard" to null,
++        "/storage:/storage" to null,
++    )
++
++    private fun plan(
++        rootfs: String,
++        nativeLibraryDir: String,
++        launcherArgv: List<String>,
++        hostEnvironment: Map<String, String>,
++        start: Int,
++        tail: String?,
++        fixed: Map<String, String?>,
++    ): Plan {
++        val envAt = launcherArgv.indexOf("/usr/bin/env")
++        if (envAt < start || launcherArgv.getOrNull(envAt + 1) != "-i" || envAt + 2 >= launcherArgv.size) throw Unsupported("command")
++        // proroot 在 env 之前多一个 --link2symlink；proot 没有。
++        val bindsEnd = if (tail == null) envAt else {
++            if (launcherArgv[envAt - 1] != tail) throw Unsupported("bind")
++            envAt - 1
++        }
+ 
+         val runtimeDir = rootfs.substringBeforeLast('/')
+         // tawcroot binds directories only: /dev becomes a directory of links, file binds become links in it.
+@@ -60,31 +124,24 @@ object TawcrootLaunch {
+             put("stdout", "/proc/self/fd/1")
+             put("stderr", "/proc/self/fd/2")
+         })
+-        val fixed = linkedMapOf<String, String?>(
+-            "/dev" to "${view.directory}:/dev",
+-            "/dev/urandom:/dev/random" to null,
+-            "/proc" to "/proc:/proc",
+-            "/proc/self/fd:/dev/fd" to null,
+-            "/proc/self/fd/0:/dev/stdin" to null,
+-            "/proc/self/fd/1:/dev/stdout" to null,
+-            "/proc/self/fd/2:/dev/stderr" to null,
+-            "/sys" to "/sys:/sys",
+-            "$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux" to "$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux",
+-            "$rootfs/var/lib/dsh-app/shm:/dev/shm" to "$rootfs/var/lib/dsh-app/shm:/dev/shm",
+-            "/system" to "/system:/system",
+-            "/apex" to "/apex:/apex",
+-        )
+-        val remaining = fixed.keys.toMutableSet()
++        val resolved = linkedMapOf<String, String?>()
++        for ((key, value) in fixed) {
++            resolved[key
++                .replace("EMPTY", "$rootfs/var/lib/dsh-app/empty")
++                .replace("SHM", "$rootfs/var/lib/dsh-app/shm")] =
++                value?.replace("@dev", "${view.directory}:/dev")
++        }
++        val remaining = resolved.keys.toMutableSet()
+         val guests = mutableSetOf<String>()
+         // Not a PTY: tawcroot makes its own session (-s), like PRoot under ProcessBuilder.
+         val argv = mutableListOf("$nativeLibraryDir/$LIBRARY", "-s", "-r", rootfs)
+-        var at = prefix.size
+-        while (at < envAt) {
+-            if (prootArgv[at] != "-b" || at + 1 >= envAt) throw Unsupported("bind")
+-            val value = prootArgv[at + 1]
+-            if (fixed.containsKey(value)) {
++        var at = start
++        while (at < bindsEnd) {
++            if (launcherArgv[at] != "-b" || at + 1 >= bindsEnd) throw Unsupported("bind")
++            val value = launcherArgv[at + 1]
++            if (resolved.containsKey(value)) {
+                 if (!remaining.remove(value)) throw Unsupported("bind")
+-                fixed[value]?.let { argv += listOf("-b", it) }
++                resolved[value]?.let { argv += listOf("-b", it) }
+             } else {
+                 val parts = value.split(':')
+                 if (parts.size !in 1..2 || parts.any { !absolutePath(it) }) throw Unsupported("bind")
+@@ -100,8 +157,11 @@ object TawcrootLaunch {
+         if (remaining.isNotEmpty()) throw Unsupported("bind")
+         argv += "--"
+         // env -i, its assignments and the command are already prepared; pass them through untouched.
+-        argv += prootArgv.drop(envAt)
+-        val environment = hostEnvironment.filterKeys { !it.startsWith("PROOT_") && it != "LD_LIBRARY_PATH" }
++        argv += launcherArgv.drop(envAt)
++        // proroot's own loader variables must not reach the guest under tawcroot.
++        val environment = hostEnvironment.filterKeys {
++            !it.startsWith("PROOT_") && !it.startsWith("PROROOT_") && it != "LD_LIBRARY_PATH"
++        }
+         return Plan(argv, environment, "$rootfs/root", view)
+     }
+ 
 diff --git a/app/android/app/src/main/res/values-zh/i18n_strings.xml b/app/android/app/src/main/res/values-zh/i18n_strings.xml
 index 3ab093218..d62413621 100644
 --- a/app/android/app/src/main/res/values-zh/i18n_strings.xml
