@@ -217,11 +217,13 @@ jobs:
           cd app
           # The in-app update checker reads the pubspec version, the store reads the flags
           # below: keep them equal or a build offers itself as an update.
-          sed -i "s/^version: .*/version: 1.8.1+108010001/" pubspec.yaml
+          # 每次构建都换 versionCode：否则装的是哪一版，诊断里根本分不出来。
+          BN=$((108000000 + ${{ github.run_number }}))
+          sed -i "s/^version: .*/version: 1.8.1+$BN/" pubspec.yaml
           grep -n "^version:" pubspec.yaml
           flutter build apk --release --flavor arm64 --target-platform android-arm64 \
-            --build-name 1.8.1 --build-number 108010001 \
-            --dart-define=DSH_APP_VERSION=1.8.1+108010001
+            --build-name 1.8.1 --build-number "$BN" \
+            --dart-define=DSH_APP_VERSION=1.8.1+$BN
       - name: Check the APK carries libtawcroot.so
         run: |
           set -euo pipefail
