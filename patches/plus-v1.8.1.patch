@@ -12192,7 +12192,7 @@ index b82314844..264101aeb 100644
                  if (error == null) result.success(null) else result.error(runtimeErrorCode(error, "reset_failed"), error.message, null)
              }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
-index 0ca549f69..1afcb9250 100644
+index 0ca549f69..1a620926b 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 @@ -31,6 +31,47 @@ object TawcrootLaunch {
@@ -12243,7 +12243,7 @@ index 0ca549f69..1afcb9250 100644
      // Device nodes an Android app can stat but not list (/dev is not readable there).
      private val DEVICES = listOf("null", "zero", "full", "urandom", "tty", "ptmx", "pts")
  
-@@ -39,15 +80,85 @@ object TawcrootLaunch {
+@@ -39,15 +80,84 @@ object TawcrootLaunch {
       * tawcroot. Only the runtime's fixed binds, the rootfs alias and phone storage are
       * understood; anything else is [Unsupported] and the caller stays on PRoot.
       */
@@ -12269,13 +12269,11 @@ index 0ca549f69..1afcb9250 100644
 +        )
 +        return when {
 +            launcherArgv.take(prootPrefix.size) == prootPrefix -> plan(
-+                rootfs, tawcDir, launcherArgv, hostEnvironment, start = prootPrefix.size, tail = null,
-+                fixed = prootFixed(),
++                rootfs, tawcDir, launcherArgv, hostEnvironment, start = prootPrefix.size, fixed = prootFixed(),
 +            )
 +            // 本 fork 的兼容启动是 proroot（用户要求），argv 形状和上游 proot 不同，这里单独认一套。
 +            launcherArgv.take(prorootPrefix.size) == prorootPrefix -> plan(
-+                rootfs, tawcDir, launcherArgv, hostEnvironment, start = prorootPrefix.size, tail = "--link2symlink",
-+                fixed = prorootFixed(rootfs),
++                rootfs, tawcDir, launcherArgv, hostEnvironment, start = prorootPrefix.size, fixed = prorootFixed(rootfs),
 +            )
 +            else -> throw Unsupported("prefix")
 +        }
@@ -12297,23 +12295,30 @@ index 0ca549f69..1afcb9250 100644
 +        "/apex" to "/apex:/apex",
 +    )
 +
-+    /** Our proroot argv: every bind is already `host:guest`, /dev included. */
-+    private fun prorootFixed(rootfs: String): Map<String, String?> = linkedMapOf(
-+        "/dev:/dev" to "@dev",
-+        "/dev/urandom:/dev/random" to null,
-+        "/proc:/proc" to null,
-+        "/proc/self/fd:/dev/fd" to null,
-+        "/proc/self/fd/0:/dev/stdin" to null,
-+        "/proc/self/fd/1:/dev/stdout" to null,
-+        "/proc/self/fd/2:/dev/stderr" to null,
-+        "/sys:/sys" to null,
-+        "$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux" to null,
-+        "$rootfs/var/lib/dsh-app/shm:/dev/shm" to null,
-+        "/system:/system" to null,
-+        "/apex:/apex" to null,
-+        "/storage/emulated/0:/sdcard" to null,
-+        "/storage:/storage" to null,
-+    )
++    /**
++     * Our proroot argv: every bind is already `host:guest`, /dev included.
++     *
++     * `null` 表示这一条不用再传给 tawc——`/dev` 那几条由 dev-view 里的链接代表
++     * （上游 proot 分支同样只丢 /dev/urandom 和 /proc/self/fd）。其余原样透传：
++     * /proc、/sys、/system、/apex、shm、selinux-empty、/sdcard、/storage 都是 tawc 需要知道的。
++     */
++    private fun prorootFixed(rootfs: String): Map<String, String?> = linkedMapOf<String, String?>().apply {
++        put("/dev", "@dev")
++        put("/dev:/dev", "@dev")
++        put("/dev/urandom:/dev/random", null)
++        put("/proc:/proc", "/proc:/proc")
++        put("/proc/self/fd:/dev/fd", null)
++        put("/proc/self/fd/0:/dev/stdin", null)
++        put("/proc/self/fd/1:/dev/stdout", null)
++        put("/proc/self/fd/2:/dev/stderr", null)
++        put("/sys:/sys", "/sys:/sys")
++        put("$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux", "$rootfs/var/lib/dsh-app/empty:/sys/fs/selinux")
++        put("$rootfs/var/lib/dsh-app/shm:/dev/shm", "$rootfs/var/lib/dsh-app/shm:/dev/shm")
++        put("/system:/system", "/system:/system")
++        put("/apex:/apex", "/apex:/apex")
++        put("/storage/emulated/0:/sdcard", "/storage/emulated/0:/sdcard")
++        put("/storage:/storage", "/storage:/storage")
++    }
 +
 +    private fun plan(
 +        rootfs: String,
@@ -12321,20 +12326,14 @@ index 0ca549f69..1afcb9250 100644
 +        launcherArgv: List<String>,
 +        hostEnvironment: Map<String, String>,
 +        start: Int,
-+        tail: String?,
 +        fixed: Map<String, String?>,
 +    ): Plan {
 +        val envAt = launcherArgv.indexOf("/usr/bin/env")
 +        if (envAt < start || launcherArgv.getOrNull(envAt + 1) != "-i" || envAt + 2 >= launcherArgv.size) throw Unsupported("command")
-+        // proroot 在 env 之前多一个 --link2symlink；proot 没有。
-+        val bindsEnd = if (tail == null) envAt else {
-+            if (launcherArgv[envAt - 1] != tail) throw Unsupported("bind")
-+            envAt - 1
-+        }
  
          val runtimeDir = rootfs.substringBeforeLast('/')
          // tawcroot binds directories only: /dev becomes a directory of links, file binds become links in it.
-@@ -60,31 +171,24 @@ object TawcrootLaunch {
+@@ -60,48 +170,59 @@ object TawcrootLaunch {
              put("stdout", "/proc/self/fd/1")
              put("stderr", "/proc/self/fd/2")
          })
@@ -12370,18 +12369,51 @@ index 0ca549f69..1afcb9250 100644
 -            val value = prootArgv[at + 1]
 -            if (fixed.containsKey(value)) {
 +        val argv = mutableListOf("$tawcDir/$LIBRARY", "-s", "-r", rootfs)
-+        var at = start
-+        while (at < bindsEnd) {
-+            if (launcherArgv[at] != "-b" || at + 1 >= bindsEnd) throw Unsupported("bind")
-+            val value = launcherArgv[at + 1]
++        // 无参旗标：可以出现在任意位置，直接跳过。
++        val flags = setOf("--link2symlink", "--kill-on-exit", "--sysvipc", "-L", "-0")
++        fun bind(value: String) {
 +            if (resolved.containsKey(value)) {
                  if (!remaining.remove(value)) throw Unsupported("bind")
 -                fixed[value]?.let { argv += listOf("-b", it) }
+-            } else {
+-                val parts = value.split(':')
+-                if (parts.size !in 1..2 || parts.any { !absolutePath(it) }) throw Unsupported("bind")
+-                val host = parts[0]
+-                val guest = parts.getOrElse(1) { host }
+-                val alias = host == rootfs && guest == rootfs
+-                if (!alias && guest != "/sdcard" && guest != "/storage") throw Unsupported("bind")
+-                if (!guests.add(guest)) throw Unsupported("bind")
+-                argv += listOf("-b", "$host:$guest")
 +                resolved[value]?.let { argv += listOf("-b", it) }
-             } else {
-                 val parts = value.split(':')
-                 if (parts.size !in 1..2 || parts.any { !absolutePath(it) }) throw Unsupported("bind")
-@@ -100,8 +204,11 @@ object TawcrootLaunch {
++                return
++            }
++            val parts = value.split(':')
++            if (parts.size !in 1..2 || parts.any { !absolutePath(it) }) throw Unsupported("bind")
++            val host = parts[0]
++            val guest = parts.getOrElse(1) { host }
++            val alias = host == rootfs && guest == rootfs
++            if (!alias && guest != "/sdcard" && guest != "/storage") throw Unsupported("bind")
++            if (!guests.add(guest)) throw Unsupported("bind")
++            argv += listOf("-b", "$host:$guest")
++        }
++        var at = start
++        while (at < envAt) {
++            val token = launcherArgv[at]
++            when {
++                token in flags -> at += 1
++                token == "-b" || token == "--bind" -> {
++                    if (at + 1 >= envAt) throw Unsupported("bind")
++                    bind(launcherArgv[at + 1])
++                    at += 2
++                }
++                token.startsWith("--bind=") -> {
++                    bind(token.substringAfter('='))
++                    at += 1
++                }
++                else -> throw Unsupported("bind")
+             }
+-            at += 2
+         }
          if (remaining.isNotEmpty()) throw Unsupported("bind")
          argv += "--"
          // env -i, its assignments and the command are already prepared; pass them through untouched.
