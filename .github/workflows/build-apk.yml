@@ -42,16 +42,16 @@ jobs:
           head -20 /tmp/status.txt || true
           test -f app/lib/ui/phone/background_advanced.dart || { echo "our files are missing after the patch"; exit 1; }
           # 陈旧补丁守卫：这些标记来自最近几次修复，缺一条就说明编的不是最新补丁。
-          grep -q 'val flags = setOf("--link2symlink"' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt \
-            || { echo "stale patch: tawcroot bind parser is missing"; exit 1; }
-          grep -q 'UNSUPPORTED}:${e.message}' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt \
-            || { echo "stale patch: tawcroot reason detail is missing"; exit 1; }
-          # 上游那条"固定绑点必须全出现"的断言会把我们的 argv 判死（已删）。
-          if grep -q 'if (remaining.isNotEmpty())' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt; then
+          TAWC=app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
+          grep -q 'private fun resolveBind(' "$TAWC" || { echo "stale patch: tawcroot bind resolver missing"; exit 1; }
+          grep -q 'val noArgFlags = setOf' "$TAWC" || { echo "stale patch: tawcroot flag handling missing"; exit 1; }
+          if grep -q 'if (remaining.isNotEmpty())' "$TAWC"; then
             echo "stale patch: the all-binds assertion is back"; exit 1
           fi
-          grep -q 'if (!remaining.remove(value)) return' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt \
-            || { echo "stale patch: duplicate binds still abort the launch"; exit 1; }
+          grep -q 'UNSUPPORTED}:${e.message}' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt \
+            || { echo "stale patch: tawcroot reason detail is missing"; exit 1; }
+          grep -q '兼容启动（proroot）' app/lib/l10n/app_zh.arb \
+            || { echo "stale patch: the proroot launch label is missing"; exit 1; }
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
