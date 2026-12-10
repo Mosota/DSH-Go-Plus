@@ -29,10 +29,12 @@ jobs:
             https://api.github.com/repos/Mosota/DSH-Go-Plus/contents/patches/plus-v1.8.1.patch \
             | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
           echo "patch blob: $BLOB"
-          curl -sSL --retry 5 --retry-all-errors -m 120 \
+          # raw.githubusercontent 只认分支/commit，不认 blob sha；用 Git Blobs API 按内容取，
+          # 这样拿到的必然是这次推上去的那一份。
+          curl -sS --retry 5 --retry-all-errors -m 120 \
             -H "Authorization: Bearer $GH_TOKEN" \
-            "https://raw.githubusercontent.com/Mosota/DSH-Go-Plus/$BLOB/patches/plus-v1.8.1.patch" \
-            -o /tmp/plus.patch
+            "https://api.github.com/repos/Mosota/DSH-Go-Plus/git/blobs/$BLOB" \
+            | python3 -c "import sys,json,base64;sys.stdout.buffer.write(base64.b64decode(json.load(sys.stdin)['content']))" > /tmp/plus.patch
           test $(stat -c%s /tmp/plus.patch) -gt 500000 || { echo "patch is too small, likely an error page"; head -c 300 /tmp/plus.patch; exit 1; }
           sha256sum /tmp/plus.patch
           git apply --3way /tmp/plus.patch
