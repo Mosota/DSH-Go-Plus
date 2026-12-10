@@ -22,15 +22,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # 一定要按 blob sha 取，不要按分支名：raw 有 CDN 缓存，刚推上去的补丁
+          # 可能还是上一次构建那份（build 29 就是这样编到了旧补丁）。
+          BLOB=$(curl -sS --retry 5 --retry-all-errors -m 60 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/Mosota/DSH-Go-Plus/contents/patches/plus-v1.8.1.patch \
+            | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
+          echo "patch blob: $BLOB"
           curl -sSL --retry 5 --retry-all-errors -m 120 \
             -H "Authorization: Bearer $GH_TOKEN" \
-            https://raw.githubusercontent.com/Mosota/DSH-Go-Plus/main/patches/plus-v1.8.1.patch \
+            "https://raw.githubusercontent.com/Mosota/DSH-Go-Plus/$BLOB/patches/plus-v1.8.1.patch" \
             -o /tmp/plus.patch
           test $(stat -c%s /tmp/plus.patch) -gt 500000 || { echo "patch is too small, likely an error page"; head -c 300 /tmp/plus.patch; exit 1; }
+          sha256sum /tmp/plus.patch
           git apply --3way /tmp/plus.patch
           git status --short > /tmp/status.txt || true
           head -20 /tmp/status.txt || true
           test -f app/lib/ui/phone/background_advanced.dart || { echo "our files are missing after the patch"; exit 1; }
+          # 陈旧补丁守卫：这些标记来自最近几次修复，缺一条就说明编的不是最新补丁。
+          grep -q 'val flags = setOf("--link2symlink"' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt \
+            || { echo "stale patch: tawcroot bind parser is missing"; exit 1; }
+          grep -q 'UNSUPPORTED}:${e.message}' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt \
+            || { echo "stale patch: tawcroot reason detail is missing"; exit 1; }
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
