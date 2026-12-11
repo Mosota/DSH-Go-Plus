@@ -281,7 +281,11 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v1.8.2-plus.${{ github.run_number }}"
-          gh release create "$TAG"             --repo "${{ github.repository }}"             --title "DSH Go Plus 1.8.2 (build ${{ github.run_number }})"             --notes "1.8.2 基线 + 我们的改动；签名用 Mosota.pk8。" || true
+          gh release create "$TAG"             --repo "${{ github.repository }}"             --title "DSH Go Plus 1.8.2 (build ${{ github.run_number }})"             --notes "DSH Go Plus 1.8.2（构建 ${{ github.run_number }}）。
+
+- 安装：下载 dsh-go-arm64-release.apk 直接覆盖安装；网络不稳可下同目录的 .part.00…05 后 cat part.* > 包.apk
+- 校验：同目录 dsh-go-arm64-release.apk.sha256 是对应的 SHA-256
+- 覆盖安装保留数据；首次启动会沿用已有的运行环境" || true
           cp app/build/app/outputs/flutter-apk/app-arm64-release.apk dsh-go-arm64-release.apk
           # 校验值单独发一个资产：手机端下载经常被截断，v3 签名会报
           # "SHA-256 digest of contents did not verify"，先对哈希再安装。
