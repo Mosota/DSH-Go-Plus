@@ -83,7 +83,7 @@ jobs:
           cache: true
       - name: Restore signing key
         env:
-          KEY_B64: ${{ vars.KEY_PK8_B64 }}
+          KEY_B64: ${{ vars.KEYSTORE_B64 }}
           KEY_PASS: ${{ vars.KEY_PASS || 'dshgoplus' }}
           KEYSTORE_B64: ${{ secrets.DSHGO_KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.DSHGO_KEYSTORE_PASSWORD }}
