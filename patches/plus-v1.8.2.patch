@@ -27840,6 +27840,96 @@ index 000000000..fec99ac87
 +    );
 +  }
 +}
+diff --git a/app/lib/ui/phone/dhizuku_page.dart b/app/lib/ui/phone/dhizuku_page.dart
+new file mode 100644
+index 000000000..0b3786769
+--- /dev/null
++++ b/app/lib/ui/phone/dhizuku_page.dart
+@@ -0,0 +1,84 @@
++// Dhizuku（设备所有者）: 与特权通道并列的第二种身份。它不提供 shell，
++// 所以开关只说"启用"，执行权限单独由「命令」页的那个开关决定。
++
++import 'dart:async';
++
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../../state/phone_state.dart';
++import '../common/list_page_row.dart';
++import '../shell/page_frame.dart';
++import '../theme/app_icons.dart';
++import 'phone_widgets.dart';
++
++class DhizukuPage extends ConsumerWidget {
++  const DhizukuPage({super.key});
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final status = ref.watch(phoneProvider.select((s) => s.status));
++    final notifier = ref.read(phoneProvider.notifier);
++    final enabled = status.dhizukuMode;
++    return AppPage.list(
++      title: 'Dhizuku（设备所有者）',
++      subtitle: const Text('命令以设备所有者身份执行；与特权通道并列，不替代它'),
++      children: [
++        ListPageCard(
++          margin: const EdgeInsets.fromLTRB(16, 12, 16, 12),
++          title: '状态',
++          children: [
++            CheckRow(label: '已安装 Dhizuku', done: status.dhizukuAvailable),
++            CheckRow(label: '已授权给 DSH Go Plus', done: status.dhizukuGranted),
++          ],
++        ),
++        ListPageCard(
++          margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
++          children: [
++            ListPageRow(
++              icon: AppIcons.systemAccess,
++              title: '启用 Dhizuku 通道',
++              subtitle: !status.dhizukuAvailable
++                  ? 'Dhizuku 未安装或未激活：装上并在 Dhizuku 里激活后可用'
++                  : enabled
++                  ? '已启用：模型可以用 Dhizuku 工具执行命令（是否允许见「命令」页）'
++                  : '未启用：模型拿不到设备所有者身份',
++              subtitleMaxLines: 3,
++              onTap: () => unawaited(notifier.setDhizukuMode(!enabled)),
++              trailing: Switch(value: enabled, onChanged: (v) => unawaited(notifier.setDhizukuMode(v))),
++            ),
++            ListPageRow(
++              icon: AppIcons.refresh,
++              title: '向 Dhizuku 请求授权',
++              subtitle: status.dhizukuGranted
++                  ? '已授权；要撤销请到 Dhizuku 里操作'
++                  : status.dhizukuAvailable
++                  ? '会打开 Dhizuku 的授权页'
++                  : 'Dhizuku 不可用',
++              onTap: status.dhizukuAvailable && !status.dhizukuGranted
++                  ? () => unawaited(notifier.requestDhizukuPermission())
++                  : null,
++            ),
++          ],
++        ),
++        ListPageCard(
++          margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
++          title: '说明',
++          children: [
++            Padding(
++              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
++              child: Text(
++                '设备所有者不是 uid 0 / 2000：它不能跑 shell，能做的只有设备管理类操作。\n'
++                '想让它真的执行命令，还要在「命令」页打开「允许模型执行 Dhizuku 命令」。',
++                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
++                  color: Theme.of(context).colorScheme.onSurfaceVariant,
++                  height: 1.5,
++                ),
++              ),
++            ),
++          ],
++        ),
++      ],
++    );
++  }
++}
 diff --git a/app/lib/ui/phone/dnd_mode_page.dart b/app/lib/ui/phone/dnd_mode_page.dart
 index 013c283a5..24ede6514 100644
 --- a/app/lib/ui/phone/dnd_mode_page.dart
@@ -28277,10 +28367,10 @@ index 214d076f1..ecf7e9be4 100644
                ),
 diff --git a/app/lib/ui/phone/privileged_channel_page.dart b/app/lib/ui/phone/privileged_channel_page.dart
 new file mode 100644
-index 000000000..74c031d5a
+index 000000000..48445791e
 --- /dev/null
 +++ b/app/lib/ui/phone/privileged_channel_page.dart
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,481 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -28528,7 +28618,8 @@ index 000000000..74c031d5a
 +
 +  /// 使用中卡片下面那行：优先显示连接失败的具体阶段，其次显示等待秒数，最后才是笼统原因。
 +  String _usingSubtitle(PhoneBackgroundStatus bg, L10n l10n) {
-+    if (bg.ready) return l10n.phoneReady;
++    // 用 effectiveReady：legacy 的 ready 把 root 恒判成未就绪，那正是"root 明明可用却显示还没准备好"。
++    if (bg.effectiveReady) return l10n.phoneReady;
 +    final code = bg.shizuku.connectReason;
 +    if (code != null && code.isNotEmpty) return '连接失败：$code（点「重新检查此通道」重试）';
 +    if (bg.selectionPendingMs > 0) {
@@ -28543,7 +28634,7 @@ index 000000000..74c031d5a
 +      if (!root.connected) return 'root 未连接：在 root 管理器里授权后点「重新检查此通道」';
 +      if (root.reasonCode case final code? when code.isNotEmpty) return 'root 通道失败：$code';
 +    }
-+    return bg.reason ?? l10n.phoneNotReadyYet;
++    return bg.effectiveReason ?? l10n.phoneNotReadyYet;
 +  }
 +
 +  List<Widget> _shizuku(PhoneBackgroundStatus bg, bool usable) {
@@ -28763,10 +28854,10 @@ index 000000000..74c031d5a
 +}
 diff --git a/app/lib/ui/phone/shell_tool_page.dart b/app/lib/ui/phone/shell_tool_page.dart
 new file mode 100644
-index 000000000..0dad0ede8
+index 000000000..9d987d405
 --- /dev/null
 +++ b/app/lib/ui/phone/shell_tool_page.dart
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,216 @@
 +// 模型 shell 工具: what the model may run on this phone, what it may not, and the
 +// one switch that allows it. The tool rides 特权通道 (shell uid) but has its own
 +// consent, so opening the channel never silently hands the model a shell.
@@ -28804,7 +28895,6 @@ index 000000000..0dad0ede8
 +  Widget build(BuildContext context, WidgetRef ref) {
 +    final status = ref.watch(phoneProvider).status;
 +    final allowed = status.shellAllowed;
-+    final dhizukuMode = status.dhizukuMode;
 +    // 身份判定：特权通道（uid 0/2000）与设备所有者并列；两个都没有就是"无特权"。
 +    final privileged = status.background;
 +    final identityText = privileged.effectiveReady
@@ -28840,13 +28930,27 @@ index 000000000..0dad0ede8
 +          children: [
 +            ListPageRow(
 +              icon: Icons.terminal,
-+              title: '允许模型使用 $commandWord 命令',
-+              subtitle: allowed ? '已允许：模型可以执行 dumpsys / pm / settings 这类命令' : '已禁止：模型拿不到 shell',
++              title: '允许模型执行 $commandWord 命令',
++              subtitle: allowed ? '已允许：模型可以执行 dumpsys / pm / settings 这类命令' : '已禁止：模型拿不到这条通道',
 +              subtitleMaxLines: 3,
 +              onTap: () => unawaited(notifier.setShellAllowed(!allowed)),
 +              trailing: Switch(
 +                value: allowed,
 +                onChanged: (v) => unawaited(notifier.setShellAllowed(v)),
++              ),
++            ),
++            // Dhizuku 是并列的另一种身份，开关就紧跟在主开关下面，不再单独占一张卡。
++            ListPageRow(
++              icon: AppIcons.systemAccess,
++              title: '允许模型执行 Dhizuku 命令',
++              subtitle: status.dhizukuGranted
++                  ? '已授权：模型可以以设备所有者身份执行命令'
++                  : '尚未授权：到「特权通道与工具 › Dhizuku」里请求授权，否则命令会被拒绝',
++              subtitleMaxLines: 3,
++              onTap: () => unawaited(notifier.setDhizukuAllowed(!allowedDhizuku)),
++              trailing: Switch(
++                value: allowedDhizuku,
++                onChanged: (v) => unawaited(notifier.setDhizukuAllowed(v)),
 +              ),
 +            ),
 +          ],
@@ -28918,43 +29022,6 @@ index 000000000..0dad0ede8
 +                value: ask,
 +                onChanged: guard ? null : (v) => unawaited(notifier.setShellAskBeforeRun(v)),
 +              ),
-+            ),
-+          ],
-+        ),
-+        ListPageCard(
-+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-+          title: 'Dhizuku（设备所有者）',
-+          children: [
-+            ListPageRow(
-+              icon: AppIcons.systemAccess,
-+              title: '启用 Dhizuku（设备所有者）',
-+              subtitle: status.background.effectiveReady && !status.dhizukuAvailable
-+                  ? 'Dhizuku 未安装或未激活：装了并在 Dhizuku 里激活后可用'
-+                  : '命令以设备所有者身份执行：与特权通道并列的另一种身份，不替代它',
-+              subtitleMaxLines: 3,
-+              onTap: () => unawaited(notifier.setDhizukuMode(!dhizukuMode)),
-+              trailing: Switch(value: dhizukuMode, onChanged: (v) => unawaited(notifier.setDhizukuMode(v))),
-+            ),
-+            ListPageRow(
-+              icon: AppIcons.terminal,
-+              title: '允许执行 Dhizuku 命令',
-+              subtitle: status.dhizukuGranted
-+                  ? '已授权：模型可以以设备所有者身份执行命令'
-+                  : '尚未授权：先在 Dhizuku 里给本应用授权，否则命令会被拒绝',
-+              subtitleMaxLines: 3,
-+              onTap: dhizukuMode ? () => unawaited(notifier.setDhizukuAllowed(!allowedDhizuku)) : null,
-+              trailing: Switch(
-+                value: allowedDhizuku,
-+                onChanged: dhizukuMode ? (v) => unawaited(notifier.setDhizukuAllowed(v)) : null,
-+              ),
-+            ),
-+            ListPageRow(
-+              icon: AppIcons.refresh,
-+              title: '向 Dhizuku 请求授权',
-+              subtitle: status.dhizukuAvailable ? '会打开 Dhizuku 的授权页' : 'Dhizuku 不可用',
-+              onTap: status.dhizukuAvailable
-+                  ? () => unawaited(notifier.requestDhizukuPermission())
-+                  : null,
 +            ),
 +          ],
 +        ),
