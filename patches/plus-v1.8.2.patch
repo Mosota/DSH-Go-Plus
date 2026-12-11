@@ -22344,10 +22344,10 @@ index 214d076f1..6f04e5304 100644
                ),
 diff --git a/app/lib/ui/phone/privileged_channel_page.dart b/app/lib/ui/phone/privileged_channel_page.dart
 new file mode 100644
-index 000000000..8bbf55fe9
+index 000000000..a82a4af85
 --- /dev/null
 +++ b/app/lib/ui/phone/privileged_channel_page.dart
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,466 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -22519,14 +22519,21 @@ index 000000000..8bbf55fe9
 +            BulletLines([l10n.phoneDndKeepUnlocked, l10n.phoneDndReactivate, l10n.phoneDndKeepDebugging]),
 +          ],
 +        ),
-+        if (bg.mode != PhoneBackgroundMode.off)
++        if (bg.effectiveMode != PhonePrivilegedMode.off)
 +          ListPageCard(
++            // 固定 key：卡片出现/消失时不要顺带把后面的折叠 State 顶掉（那会"自动收起"）。
++            key: const ValueKey('privileged-in-use'),
 +            margin: _groupMargin,
 +            children: [
 +              ListPageRow(
 +                icon: AppIcons.dndMode,
 +                iconColor: Theme.of(context).colorScheme.primary,
-+                title: bg.mode == PhoneBackgroundMode.shizuku ? l10n.phoneDndUsing('Shizuku') : l10n.phoneDndUsing('自连 ADB'),
++                title: l10n.phoneDndUsing(switch (bg.effectiveMode) {
++                  PhonePrivilegedMode.shizuku => 'Shizuku',
++                  PhonePrivilegedMode.sui => 'Sui',
++                  PhonePrivilegedMode.root => 'root',
++                  _ => '自连 ADB',
++                }),
 +                subtitle: _usingSubtitle(bg, l10n),
 +                trailing: TextButton(
 +                  onPressed: _busy ? null : () => _setMode(PhoneBackgroundMode.off),
@@ -22535,8 +22542,9 @@ index 000000000..8bbf55fe9
 +              ),
 +            ],
 +          ),
-+        if (bg.mode != PhoneBackgroundMode.off && !bg.ready)
++        if (bg.effectiveMode != PhonePrivilegedMode.off && !bg.effectiveReady)
 +          ListPageCard(
++            key: const ValueKey('privileged-recheck'),
 +            margin: _groupMargin,
 +            children: [
 +              ListPageRow(
@@ -22552,6 +22560,7 @@ index 000000000..8bbf55fe9
 +          ),
 +        if (_error case final error?) PhoneNote(tone: NoteTone.warn, text: error),
 +        PhoneOptionsFold(
++          key: const ValueKey('privileged-modes'),
 +          margin: _groupMargin,
 +          title: '更换连接方式',
 +          children: [
@@ -22567,6 +22576,7 @@ index 000000000..8bbf55fe9
 +          ],
 +        ),
 +        PhoneOptionsFold(
++          key: const ValueKey('privileged-more'),
 +          margin: _groupMargin,
 +          title: '更多设置',
 +          children: const [PhoneAdvancedSettings()],
