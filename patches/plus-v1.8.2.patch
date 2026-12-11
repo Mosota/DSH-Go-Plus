@@ -7583,20 +7583,22 @@ index 8d6edde25..ff3d95892 100644
          val commit = PhoneReplyCommit()
          return PhoneCallWork(
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt
-index 4ba943ab9..ed3fe7b70 100644
+index 4ba943ab9..f562ebce6 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt
-@@ -26,6 +26,9 @@ object PhoneToolCatalog {
+@@ -26,6 +26,11 @@ object PhoneToolCatalog {
      const val HANDOFF = "handoff"
      const val ANDROID_SHELL = "android_shell"
      const val TASK = "task"
-+    const val SHELL = "shell"
++    // 名字就是身份：这条工具走特权通道（root/Shizuku 等），聊天气泡显示 root；
++    // uid 2000 的 shell 由上游 android_shell 负责，两者在界面上才分得开。
++    const val SHELL = "root"
 +    const val DHIZUKU = "dhizuku"
 +    const val DEVICE = "device"
      const val DIAGNOSTICS = DiagnosticsTool.NAME
  
      class Tool(val name: String, val description: String, val properties: Map<String, Any?>, val required: List<String>) {
-@@ -275,6 +278,50 @@ object PhoneToolCatalog {
+@@ -275,6 +280,50 @@ object PhoneToolCatalog {
              linkedMapOf("reason" to str("要用户做什么，一句话")),
              listOf("reason"),
          ),
@@ -20452,7 +20454,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..10a2bd182 100644
+index 4359651d2..cbbb3b351 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -20461,50 +20463,50 @@ index 4359651d2..10a2bd182 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,19 +475,32 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
-     openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
- 
- /// Pictures of one draft/message, including stored pictures not loaded yet.
--Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images, {int initialPage = 0}) {
--  if (images.isEmpty) return Future.value();
-+Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images, {int initialPage = 0}) async {
-+  if (images.isEmpty) return;
+@@ -477,16 +479,37 @@ Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> image
+   if (images.isEmpty) return Future.value();
    // Returning from a picture must not restore the composer's hidden keyboard.
    FocusManager.instance.primaryFocus?.unfocus();
--  return Navigator.of(context).push(
-+  // 先把要打开的那张图解码好再进页面：否则页面第一帧只有黑底，看起来就是"黑一下"。
++  // 打开的图先解码好：第一帧就该是图，不是空底。
 +  final first = images[initialPage.clamp(0, images.length - 1)];
-+  try {
-+    final provider = first.image ?? await first.load!();
-+    await precacheImage(provider, context);
-+  } catch (_) {
-+    // 解码失败时照常打开：页面里有失败占位。
++  if (first.image case final provider?) {
++    unawaited(precacheImage(provider, context));
++  } else if (first.load case final load?) {
++    unawaited(load().then((provider) => precacheImage(provider, context)).catchError((Object _) {}));
 +  }
-+  if (!context.mounted) return;
-+  await Navigator.of(context).push(
-+    // 进出用同一段淡入淡出（图片已经 precache 过，所以第一帧就是图，不会看到空黑底）：
-+    // 不透明路由会让 return 时先露一帧黑底，所以这里用透明路由 + 自己淡，进和出对称。
-+    // Hero 负责"缩略图 → 大图"的运动；路由本身不透明、时长固定，避免
-+    // 透明路由把对话页透出来、或整页淡入时看到一帧暗色。
+   return Navigator.of(context).push(
      PageRouteBuilder<void>(
--      opaque: false,
+       opaque: false,
 -      barrierColor: Colors.black.withValues(alpha: 0.92),
--      transitionDuration: AppMotion.of(context, AppMotion.standard),
--      reverseTransitionDuration: AppMotion.of(context, AppMotion.quick),
++      // 不设 barrierColor：它会在第一帧就刷一层黑，那就是"黑一下"的来源。
+       transitionDuration: AppMotion.of(context, AppMotion.standard),
+       reverseTransitionDuration: AppMotion.of(context, AppMotion.quick),
 -      pageBuilder: (context, animation, _) => FadeTransition(
 -        opacity: animation,
 -        child: _ImageViewer(images: List.unmodifiable(images), initialPage: initialPage.clamp(0, images.length - 1)),
-+      opaque: true,
-+      barrierColor: Colors.black,
-+      transitionDuration: const Duration(milliseconds: 220),
-+      reverseTransitionDuration: const Duration(milliseconds: 220),
-+      pageBuilder: (context, animation, _) => _ImageViewer(
-+        images: List.unmodifiable(images),
-+        initialPage: initialPage.clamp(0, images.length - 1),
-       ),
+-      ),
++      pageBuilder: (context, animation, _) {
++        final fade = CurvedAnimation(parent: animation, curve: Curves.easeOut);
++        // 黑幕和图片一起淡：进入时从"聊天页"渐暗到大图，返回时反过来，
++        // 全程没有任何一帧是纯黑。
++        return AnimatedBuilder(
++          animation: fade,
++          builder: (context, _) => ColoredBox(
++            color: Colors.black.withValues(alpha: 0.92 * fade.value),
++            child: FadeTransition(
++              opacity: fade,
++              child: _ImageViewer(
++                images: List.unmodifiable(images),
++                initialPage: initialPage.clamp(0, images.length - 1),
++              ),
++            ),
++          ),
++        );
++      },
      ),
    );
-@@ -505,6 +520,16 @@ class _ImageViewerState extends State<_ImageViewer> {
+ }
+@@ -505,6 +528,16 @@ class _ImageViewerState extends State<_ImageViewer> {
    late int _page = widget.initialPage;
    final _loads = <int, Future<ImageProvider>>{};
  
@@ -20521,7 +20523,7 @@ index 4359651d2..10a2bd182 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -543,6 +568,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,6 +576,8 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -20530,17 +20532,7 @@ index 4359651d2..10a2bd182 100644
              errorBuilder: (_, _, _) => _placeholder(index, failed: true),
            ),
          );
-@@ -564,7 +591,8 @@ class _ImageViewerState extends State<_ImageViewer> {
-     return Theme(
-       data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
-       child: Scaffold(
--        backgroundColor: Colors.transparent,
-+        // 黑纱画在页面上，跟页面一起淡入淡出；原来放在路由 barrier 上会先亮一下再变暗。
-+        backgroundColor: Colors.black,
-         body: AnnotatedRegion<SystemUiOverlayStyle>(
-           value: SystemUiOverlayStyle.light.copyWith(
-             statusBarColor: Colors.transparent,
-@@ -577,7 +605,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -577,7 +612,10 @@ class _ImageViewerState extends State<_ImageViewer> {
                    itemCount: widget.images.length,
                    initialPage: widget.initialPage,
                    itemBuilder: _picture,
@@ -22352,10 +22344,10 @@ index 214d076f1..6f04e5304 100644
                ),
 diff --git a/app/lib/ui/phone/privileged_channel_page.dart b/app/lib/ui/phone/privileged_channel_page.dart
 new file mode 100644
-index 000000000..72661945f
+index 000000000..8bbf55fe9
 --- /dev/null
 +++ b/app/lib/ui/phone/privileged_channel_page.dart
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,456 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -22394,6 +22386,8 @@ index 000000000..72661945f
 +  /// Which setup is shown; starts at the mode in use (Shizuku when off).
 +  PhoneBackgroundMode? _view;
 +  bool _busy = false;
++  /// 点了哪个通道还没落地：立刻给反馈，别让人以为没点上。
++  PhonePrivilegedMode? _pending;
 +  String? _error;
 +  late final AppLifecycleListener _lifecycle;
 +
@@ -22414,6 +22408,15 @@ index 000000000..72661945f
 +  void _toast(String text) {
 +    if (!mounted) return;
 +    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
++  }
++
++  Future<void> _select(PhonePrivilegedMode mode) async {
++    setState(() => _pending = mode);
++    try {
++      await _run(() => _phone.setPrivilegedMode(mode));
++    } finally {
++      if (mounted) setState(() => _pending = null);
++    }
 +  }
 +
 +  Future<void> _run(Future<PhoneResult> Function() action, {String? done}) async {
@@ -22466,26 +22469,33 @@ index 000000000..72661945f
 +  List<Widget> _channelChoices(PhoneBackgroundStatus bg) => [
 +    for (final mode in PhonePrivilegedMode.values)
 +      if (mode != PhonePrivilegedMode.off)
-+        ListPageRow(
++        AnimatedContainer(
 +          key: ValueKey('channel-${mode.name}'),
-+          leading: AnimatedSwitcher(
-+            duration: const Duration(milliseconds: 200),
-+            transitionBuilder: (child, animation) => FadeTransition(
-+              opacity: animation,
-+              child: ScaleTransition(scale: Tween<double>(begin: 0.8, end: 1).animate(animation), child: child),
-+            ),
-+            child: Icon(
-+              bg.effectiveMode == mode ? AppIcons.radioOn : AppIcons.radioOff,
-+              key: ValueKey(bg.effectiveMode == mode),
-+            ),
++          duration: const Duration(milliseconds: 220),
++          curve: Curves.easeOut,
++          // 点下去立刻变色：等 native 返回才动的动画，用户是看不到的。
++          decoration: BoxDecoration(
++            color: _pending == mode
++                ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.10)
++                : Colors.transparent,
++            borderRadius: BorderRadius.circular(14),
 +          ),
++          child: ListPageRow(
++          leading: Icon(bg.effectiveMode == mode ? AppIcons.radioOn : AppIcons.radioOff),
 +          title: switch (mode) {
 +            PhonePrivilegedMode.shizuku => 'Shizuku',
 +            PhonePrivilegedMode.sui => 'Sui',
 +            PhonePrivilegedMode.root => 'root',
 +            _ => '自连 ADB',
 +          },
-+          onTap: _busy ? null : () => unawaited(_run(() => _phone.setPrivilegedMode(mode))),
++          onTap: _busy ? null : () => unawaited(_select(mode)),
++          trailing: _pending == mode
++              ? const SizedBox.square(
++                  dimension: 20,
++                  child: CircularProgressIndicator(strokeWidth: 2),
++                )
++              : null,
++        ),
 +        ),
 +  ];
 +
@@ -22796,10 +22806,10 @@ index 000000000..72661945f
 +}
 diff --git a/app/lib/ui/phone/shell_tool_page.dart b/app/lib/ui/phone/shell_tool_page.dart
 new file mode 100644
-index 000000000..3bcc3cca0
+index 000000000..f5abce195
 --- /dev/null
 +++ b/app/lib/ui/phone/shell_tool_page.dart
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,240 @@
 +// 模型 shell 工具: what the model may run on this phone, what it may not, and the
 +// one switch that allows it. The tool rides 特权通道 (shell uid) but has its own
 +// consent, so opening the channel never silently hands the model a shell.
@@ -22840,6 +22850,12 @@ index 000000000..3bcc3cca0
 +    final dhizukuMode = status.dhizukuMode;
 +    // 身份判定：特权通道（uid 0/2000）与设备所有者并列；两个都没有就是"无特权"。
 +    final privileged = status.background;
++    // 命令来源的三个身份：root(uid 0) / shell(uid 2000) / Dhizuku(设备所有者)。
++    final commandWord = identityText.startsWith('root')
++        ? 'root'
++        : identityText == '设备所有者'
++        ? 'Dhizuku'
++        : 'shell';
 +    final identityText = privileged.effectiveReady
 +        ? switch (privileged.effectiveMode) {
 +            PhonePrivilegedMode.root => 'root · UID 0',
@@ -22859,15 +22875,15 @@ index 000000000..3bcc3cca0
 +    final notifier = ref.read(phoneProvider.notifier);
 +
 +    return AppPage.list(
-+      title: '模型 shell 工具',
-+      subtitle: const Text('让 Agent 以 shell 身份在手机上执行命令'),
++      title: '命令',
++      subtitle: Text('让 Agent 在手机上执行命令（当前身份：$identityText）'),
 +      children: [
 +        ListPageCard(
 +          margin: const EdgeInsets.fromLTRB(16, 12, 16, 12),
 +          children: [
 +            ListPageRow(
 +              icon: Icons.terminal,
-+              title: '允许模型使用 shell 工具',
++              title: '允许模型使用 $commandWord 命令',
 +              subtitle: allowed ? '已允许：模型可以执行 dumpsys / pm / settings 这类命令' : '已禁止：模型拿不到 shell',
 +              subtitleMaxLines: 3,
 +              onTap: () => unawaited(notifier.setShellAllowed(!allowed)),
