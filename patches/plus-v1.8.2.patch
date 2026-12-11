@@ -28277,10 +28277,10 @@ index 214d076f1..ecf7e9be4 100644
                ),
 diff --git a/app/lib/ui/phone/privileged_channel_page.dart b/app/lib/ui/phone/privileged_channel_page.dart
 new file mode 100644
-index 000000000..302a3c09d
+index 000000000..a3cb6aa2a
 --- /dev/null
 +++ b/app/lib/ui/phone/privileged_channel_page.dart
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,472 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -28345,8 +28345,13 @@ index 000000000..302a3c09d
 +
 +  Future<void> _select(PhonePrivilegedMode mode) async {
 +    setState(() => _pending = mode);
++    // 本机切换往往几十毫秒就返回，动画会一闪而过；把过渡至少播满 600ms，
++    // 让人确实看得见"选中 → 落地"这一段。
++    final started = DateTime.now();
 +    try {
 +      await _run(() => _phone.setPrivilegedMode(mode));
++      final spent = DateTime.now().difference(started).inMilliseconds;
++      if (spent < 600) await Future<void>.delayed(Duration(milliseconds: 600 - spent));
 +    } finally {
 +      if (mounted) setState(() => _pending = null);
 +    }
@@ -28409,12 +28414,12 @@ index 000000000..302a3c09d
 +        ListPageRow(
 +          key: ValueKey('channel-${mode.name}'),
 +          leading: AnimatedSwitcher(
-+            duration: const Duration(milliseconds: 300),
++            duration: const Duration(milliseconds: 600),
 +            transitionBuilder: (child, animation) => FadeTransition(
 +              opacity: animation,
 +              child: ScaleTransition(
-+                scale: Tween<double>(begin: 0.7, end: 1)
-+                    .animate(CurvedAnimation(parent: animation, curve: Curves.easeOutBack)),
++                scale: Tween<double>(begin: 0.6, end: 1)
++                    .animate(CurvedAnimation(parent: animation, curve: Curves.easeOut)),
 +                child: child,
 +              ),
 +            ),
