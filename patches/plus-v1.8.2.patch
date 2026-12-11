@@ -22344,10 +22344,10 @@ index 214d076f1..6f04e5304 100644
                ),
 diff --git a/app/lib/ui/phone/privileged_channel_page.dart b/app/lib/ui/phone/privileged_channel_page.dart
 new file mode 100644
-index 000000000..a82a4af85
+index 000000000..df806f0a6
 --- /dev/null
 +++ b/app/lib/ui/phone/privileged_channel_page.dart
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,463 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -22563,15 +22563,12 @@ index 000000000..a82a4af85
 +          key: const ValueKey('privileged-modes'),
 +          margin: _groupMargin,
 +          title: '更换连接方式',
++          // 只留每行的即时反馈（AnimatedContainer）；整卡换 key 淡入既看不出来，
++          // 又会重建行、把点击反馈打断，所以不要。
 +          children: [
-+            // 切换通道时淡入淡出：直接换卡会显得生硬。
-+            AnimatedSwitcher(
-+              duration: const Duration(milliseconds: 220),
-+              child: ListPageCard(
-+                key: ValueKey(bg.effectiveMode.name),
-+                margin: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-+                children: _channelChoices(bg),
-+              ),
++            ListPageCard(
++              margin: const EdgeInsets.fromLTRB(16, 0, 16, 0),
++              children: _channelChoices(bg),
 +            ),
 +          ],
 +        ),
