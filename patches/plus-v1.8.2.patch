@@ -18694,7 +18694,7 @@ index 0bfb7778a..80b7c8bb3 100644
      "placeholders": {
        "version": {
 diff --git a/app/lib/phone/phone_channel.dart b/app/lib/phone/phone_channel.dart
-index f1a3bcfda..61ef4d50e 100644
+index f1a3bcfda..d02171780 100644
 --- a/app/lib/phone/phone_channel.dart
 +++ b/app/lib/phone/phone_channel.dart
 @@ -5,6 +5,8 @@
@@ -18843,18 +18843,23 @@ index f1a3bcfda..61ef4d50e 100644
      this.bridgeListening = false,
      this.a11y = const PhoneA11yStatus(),
      this.a11yKeeper = const A11yKeeperStatus(),
-@@ -615,6 +677,10 @@ class PhoneStatus {
+@@ -615,6 +677,15 @@ class PhoneStatus {
        statusRevision = null,
        statusRevisionPresent = false,
        enabled = false,
 +      shellAllowed = false,
++      dhizukuMode = false,
++      dhizukuAllowed = false,
++      dhizukuAvailable = false,
++      dhizukuGranted = false,
++      identityLabel = null,
 +      shellGuard = true,
 +      shellAskBeforeRun = false,
 +      guardCategories = const {},
        bridgeListening = false,
        a11y = const PhoneA11yStatus(),
        a11yKeeper = const A11yKeeperStatus(),
-@@ -636,6 +702,15 @@ class PhoneStatus {
+@@ -636,6 +707,15 @@ class PhoneStatus {
          ? m['statusRevision'] as int : null,
      statusRevisionPresent: m.containsKey('statusRevision'),
      enabled: _flag(m['enabled']),
@@ -18870,7 +18875,7 @@ index f1a3bcfda..61ef4d50e 100644
      bridgeListening: _flag(m['bridgeListening']),
      a11y: PhoneA11yStatus.fromMap(_map(m['a11y'])),
      a11yKeeper: A11yKeeperStatus.fromMap(_map(m['a11yKeeper'])),
-@@ -671,6 +746,33 @@ class PhoneStatus {
+@@ -671,6 +751,33 @@ class PhoneStatus {
  
    /// The master switch 「手机操控」.
    final bool enabled;
@@ -18904,7 +18909,7 @@ index f1a3bcfda..61ef4d50e 100644
    final bool bridgeListening;
    final PhoneA11yStatus a11y;
    final A11yKeeperStatus a11yKeeper;
-@@ -697,12 +799,27 @@ class PhoneStatus {
+@@ -697,12 +804,27 @@ class PhoneStatus {
    /// waiting to start, or one still draining. Mirrors the native refusal of 解除限制.
    bool get anyTaskBusy => task.active || tasks.any((t) => t.active || t.pendingCalls > 0 || t.draining);
  
@@ -18933,7 +18938,7 @@ index f1a3bcfda..61ef4d50e 100644
      bridgeListening: bridgeListening,
      a11y: a11y,
      a11yKeeper: a11yKeeper,
-@@ -796,6 +913,203 @@ class PhoneOverlayPrefs {
+@@ -796,6 +918,203 @@ class PhoneOverlayPrefs {
    int get hashCode => Object.hash(idleOpacity, autoCollapse, edgeGlow, systemIsland);
  }
  
@@ -19137,7 +19142,7 @@ index f1a3bcfda..61ef4d50e 100644
  // ── Results ──────────────────────────────────────────────────────────────────
  
  /// Only explicit one-shot native choices may answer an engine approval.
-@@ -871,16 +1185,22 @@ class PhoneFinish {
+@@ -871,16 +1190,22 @@ class PhoneFinish {
        PhoneFinish(closed: closed, busy: busy, opened: opened, launched: launched, notified: notified, current: false);
  }
  
@@ -19164,7 +19169,7 @@ index f1a3bcfda..61ef4d50e 100644
  }
  
  /// Reply of `testScreen`: the main screen read once.
-@@ -1544,6 +1864,109 @@ class PhoneChannel {
+@@ -1544,6 +1869,109 @@ class PhoneChannel {
  
    Future<PhoneResult> setBackgroundMode(PhoneBackgroundMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
@@ -19274,7 +19279,7 @@ index f1a3bcfda..61ef4d50e 100644
    /// The caller gates these actions on the advertised versioned capabilities.
    Future<PhoneResult> setPrivilegedMode(PhonePrivilegedMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
-@@ -1689,6 +2112,33 @@ class PhoneChannel {
+@@ -1689,6 +2117,33 @@ class PhoneChannel {
      }
    }
  
@@ -19308,7 +19313,7 @@ index f1a3bcfda..61ef4d50e 100644
    /// The 悬浮条 settings; null without the native side.
    Future<PhoneOverlayPrefs?> overlayPrefs() => _overlay('overlayPrefs');
  
-@@ -1758,6 +2208,17 @@ class PhoneChannel {
+@@ -1758,6 +2213,17 @@ class PhoneChannel {
      }
    }
  
@@ -19326,7 +19331,7 @@ index f1a3bcfda..61ef4d50e 100644
    /// The turn that drove the phone ended: closes the overlay and ends the
    /// task; with [reopen], brings the app forward on [sessionId] (just the app
    /// when null) if it is in the background, and says whether it came up.
-@@ -1801,3 +2262,14 @@ class PhoneChannel {
+@@ -1801,3 +2267,14 @@ class PhoneChannel {
      }
    }
  }
