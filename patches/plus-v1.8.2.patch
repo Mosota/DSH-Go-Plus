@@ -317,19 +317,27 @@ index 000000000..1428b3182
 +    }
 +}
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt
-index 98be7f771..321ff9f1c 100644
+index 98be7f771..fded0edb5 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt
-@@ -68,7 +68,8 @@ class NotificationGate(
+@@ -68,13 +68,15 @@ class NotificationGate(
              text = request.sentence,
              buttons = buttons,
              timeoutMs = request.timeoutMs.coerceIn(5_000, 120_000),
 -            dismissed = "deny",
 +            // 通知被滑掉/超时不能当成用户点了拒绝：那会显示"用户拒绝了"，而人根本没看到。
-+            dismissed = null,
++            dismissed = "dismiss",
              channel = CHANNEL_CONFIRM,
          )
          return when (choice) {
+             "allow" -> Decision.ALLOW_ONCE
+             "round" -> Decision.ALLOW_APP_FOR_TASK
+-            null -> Decision.TIMEOUT
++            // 滑掉 / 超时 / 没看到：算"没问成"，让调用方给出可操作的解释，而不是"用户拒绝了"。
++            "dismiss", null -> Decision.TIMEOUT
+             else -> Decision.DENY
+         }
+     }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 index 0ad377c76..6c0a2eec0 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
