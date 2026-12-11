@@ -54,7 +54,7 @@ jobs:
             || { echo "stale patch: the proroot launch label is missing"; exit 1; }
           grep -q 'val label = if (uid == 0) "root" else "shell"' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt \
             || { echo "stale patch: the shell/root label split is missing"; exit 1; }
-          grep -q 'AnimatedSize(' app/lib/ui/phone/phone_widgets.dart \
+          grep -q 'ExpandReveal(' app/lib/ui/phone/phone_widgets.dart \
             || { echo "stale patch: the fold animation is missing"; exit 1; }
           grep -q '0.92 \* fade.value' app/lib/ui/chat/widgets/attachments.dart \
             || { echo "stale patch: the gallery veil fade is missing"; exit 1; }
@@ -70,8 +70,8 @@ jobs:
             || { echo "stale patch: the tool card is not named 命令"; exit 1; }
           grep -q '_pending == mode' app/lib/ui/phone/privileged_channel_page.dart \
             || { echo "stale patch: the channel tap feedback is missing"; exit 1; }
-          grep -q 'const Duration(milliseconds: 220)' app/lib/ui/phone/privileged_channel_page.dart \
-            || { echo "stale patch: the channel row highlight is missing"; exit 1; }
+          grep -q '600 - spent' app/lib/ui/phone/privileged_channel_page.dart \
+            || { echo "stale patch: the channel switch transition window is missing"; exit 1; }
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
