@@ -113,7 +113,7 @@ index 000000000..36c7824d0
 +          name: dsh-go-arm64-release
 +          path: app/build/app/outputs/flutter-apk/app-arm64-release.apk
 diff --git a/app/android/app/build.gradle.kts b/app/android/app/build.gradle.kts
-index c16982882..c4de251be 100644
+index c16982882..080cee736 100644
 --- a/app/android/app/build.gradle.kts
 +++ b/app/android/app/build.gradle.kts
 @@ -42,14 +42,14 @@ abstract class VariantResources : DefaultTask() {
@@ -149,6 +149,15 @@ index c16982882..c4de251be 100644
          }
          // java.nio.file (symlinks while unpacking the rootfs) needs API 26.
          minSdk = 26
+@@ -252,6 +252,8 @@ dependencies {
+ 
+     // .tar.xz support for the rootfs bundle.
+     implementation("org.tukaani:xz:1.10")
++    // Dhizuku（设备所有者）通道：只用来在设备所有者进程里跑命令，不提供 shell 身份。
++    implementation("io.github.iamr0s:Dhizuku-API:2.8.0")
+ 
+     // 不打扰模式 (phone/background): a shell-uid privileged display via Shizuku or self-ADB.
+     implementation("dev.rikka.shizuku:api:13.1.5")       // MIT
 diff --git a/app/android/app/src/main/AndroidManifest.xml b/app/android/app/src/main/AndroidManifest.xml
 index 89d89acc9..e76076e7c 100644
 --- a/app/android/app/src/main/AndroidManifest.xml
@@ -209,8 +218,120 @@ index f98f675f1..1760ffb8b 100644
  
      private const val PREFS = "FlutterSharedPreferences"
      private const val KEY = "flutter.app_language"
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/DhizukuBridge.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/DhizukuBridge.kt
+new file mode 100644
+index 000000000..1428b3182
+--- /dev/null
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/DhizukuBridge.kt
+@@ -0,0 +1,92 @@
++package io.github.ccch1mneyyy.dsh_app.phone
++
++import android.content.Context
++import com.rosan.dhizuku.api.Dhizuku
++import com.rosan.dhizuku.api.DhizukuRequestPermissionListener
++import java.io.File
++import java.util.concurrent.TimeUnit
++
++/**
++ * 设备所有者（Dhizuku）通道。
++ *
++ * 它**不提供 shell 身份**：命令在 Dhizuku 自己的设备所有者进程里跑，身份就是那个进程
++ * （uid 既不是 0 也不是 2000），所以界面上身份写作「设备所有者」，也不占 shell 的号。
++ * 需要 shell / root 能力的功能（虚拟屏、手机操控、模型 shell 工具）在选它时一律不可用。
++ */
++object DhizukuBridge {
++    private const val PERMISSION_ACTION = "com.rosan.dhizuku.permission.REQUEST"
++
++    fun available(context: Context): Boolean = runCatching {
++        Dhizuku.init(context) && Dhizuku.isAvailable()
++    }.getOrDefault(false)
++
++    fun granted(context: Context): Boolean = runCatching {
++        Dhizuku.init(context) && Dhizuku.isPermissionGranted()
++    }.getOrDefault(false)
++
++    /** 拉起 Dhizuku 的授权页；结果异步回来，界面上靠 [granted] 重新读。 */
++    fun request(context: Context): Boolean = runCatching {
++        if (!available(context) || granted(context)) return@runCatching true
++        Dhizuku.requestPermission(object : DhizukuRequestPermissionListener() {
++            override fun onRequestPermission(grantResult: Int) = Unit
++        })
++        true
++    }.getOrDefault(false)
++
++    fun packageInstalled(context: Context): Boolean = runCatching {
++        context.packageManager.getPackageInfo("com.rosan.dhizuku", 0) != null
++    }.getOrDefault(false)
++
++    /**
++     * 在设备所有者进程里跑一条命令。返回的结构和 shell 通道一致
++     * （ok / rc / stdout / stderr / backend / uid / uidName），只是 backend 固定为 dhizuku。
++     */
++    fun exec(cmd: String, timeoutMs: Int?, cwd: String?): Map<String, Any?> = runCatching {
++        val process = Dhizuku.newProcess(
++            arrayOf("/system/bin/sh", "-c", cmd),
++            null,
++            cwd?.takeIf { it.isNotBlank() }?.let { File(it) },
++        )
++        val limit = (timeoutMs ?: 30_000).coerceIn(1_000, 300_000).toLong()
++        val drained = drain(process)
++        val finished = process.waitFor(limit, TimeUnit.MILLISECONDS)
++        if (!finished) {
++            runCatching { process.destroy() }
++            return@runCatching mapOf(
++                "ok" to false,
++                "reason" to "命令超时（${limit}ms）后已停止",
++                "backend" to "dhizuku",
++            )
++        }
++        mapOf(
++            "ok" to true,
++            "rc" to runCatching { process.exitValue() }.getOrDefault(-1),
++            "stdout" to drained.first,
++            "stderr" to drained.second,
++            "backend" to "dhizuku",
++            "truncated" to false,
++        )
++    }.getOrElse { failure ->
++        mapOf("ok" to false, "reason" to (failure.message ?: failure.javaClass.simpleName), "backend" to "dhizuku")
++    }
++
++    /** 读流要并发：只读 stdout 时，stderr 写满管道会把子进程卡死。 */
++    private fun drain(process: Process): Pair<String, String> {
++        val out = StringBuilder()
++        val err = StringBuilder()
++        val reader = Thread {
++            runCatching { process.inputStream.bufferedReader().forEachLine { out.appendLine(it) } }
++        }
++        val errReader = Thread {
++            runCatching { process.errorStream.bufferedReader().forEachLine { err.appendLine(it) } }
++        }
++        reader.isDaemon = true
++        errReader.isDaemon = true
++        reader.start()
++        errReader.start()
++        return runCatching {
++            reader.join(310_000)
++            errReader.join(310_000)
++        }.let { out.toString() to err.toString() }
++    }
++}
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt
+index 98be7f771..321ff9f1c 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt
+@@ -68,7 +68,8 @@ class NotificationGate(
+             text = request.sentence,
+             buttons = buttons,
+             timeoutMs = request.timeoutMs.coerceIn(5_000, 120_000),
+-            dismissed = "deny",
++            // 通知被滑掉/超时不能当成用户点了拒绝：那会显示"用户拒绝了"，而人根本没看到。
++            dismissed = null,
+             channel = CHANNEL_CONFIRM,
+         )
+         return when (choice) {
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
-index 0ad377c76..a99151073 100644
+index 0ad377c76..6c0a2eec0 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 @@ -31,12 +31,14 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
@@ -284,7 +405,7 @@ index 0ad377c76..a99151073 100644
          // The app's start: a force stop took the accessibility service out of the settings.
          cleanupIo.execute { taskJournal.load(); emitStatus() }
          ticker.execute {
-@@ -499,6 +521,71 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -499,6 +521,119 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      fun isEnabled(): Boolean = switchedOn(app)
  
@@ -353,10 +474,58 @@ index 0ad377c76..a99151073 100644
 +        return true
 +    }
 +
++    /** 模型是否可以用 `dhizuku` 工具（设备所有者命令）；和 shell 开关互相独立。 */
++    fun dhizukuAllowed(): Boolean = prefs.getBoolean(K_DHIZUKU, false)
++
++    fun setDhizukuAllowed(allowed: Boolean): Boolean {
++        prefs.edit().putBoolean(K_DHIZUKU, allowed).apply()
++        emitStatus()
++        return true
++    }
++
++    fun dhizukuAvailable(): Boolean = DhizukuBridge.available(app)
++
++    fun dhizukuGranted(): Boolean = DhizukuBridge.granted(app)
++
++    fun requestDhizukuPermission(): Boolean = DhizukuBridge.request(app)
++
++    /** 当前通道跑命令的身份：dhizuku 不占 uid 号，界面写「设备所有者」。 */
++    fun identityLabel(): String = when (channelModeName()) {
++        "dhizuku" -> "设备所有者"
++        else -> "shell"
++    }
++
++    /**
++     * 命令通道：Dhizuku 是「命令通道」而不是后台通道——设备所有者不提供 shell 身份，
++     * 所以它不参与 background（虚拟屏/手机操控）的 mode，只用这个开关占位。
++     */
++    private fun channelModeName(): String {
++        if (prefs.getBoolean(K_DHIZUKU_MODE, false)) return "dhizuku"
++        val status = background.status()
++        return (status["privileged"] as? Map<*, *>)?.get("mode") as? String
++            ?: status["mode"] as? String
++            ?: "off"
++    }
++
++    fun dhizukuMode(): Boolean = prefs.getBoolean(K_DHIZUKU_MODE, false)
++
++    fun setDhizukuMode(on: Boolean): Boolean {
++        prefs.edit().putBoolean(K_DHIZUKU_MODE, on).apply()
++        emitStatus()
++        return true
++    }
++
++    /** 模型侧 `dhizuku` 工具：只在选了这个通道且开关打开时可用。 */
++    fun dhizukuExec(cmd: String, timeoutMs: Int?, cwd: String?): Map<String, Any?>? {
++        if (!dhizukuAllowed()) return null
++        if (channelModeName() != "dhizuku") return null
++        return DhizukuBridge.exec(cmd, timeoutMs, cwd)
++    }
++
      /** Off stops control tasks after any in-flight keeper settings write; diagnostics keeps its transport.
       * On needs an engine restart (the UI does it); the rebind gap never holds this switch.
       */
-@@ -1003,6 +1090,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1003,6 +1138,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      fun appDetailsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
  
@@ -385,7 +554,7 @@ index 0ad377c76..a99151073 100644
      /** Debug probe only. The worker builds values; only the successful caller may persist them. */
      internal fun collectNavigationMaterial(driver: io.github.ccch1mneyyy.dsh_app.phone.a11y.MainScreenDriver,
                                            seq: Int, publish: (ByteArray) -> Unit) {
-@@ -1136,8 +1245,24 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1136,8 +1293,29 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      /** Called only on ticker: complete sampling and revision assignment cannot interleave. */
      private fun captureStatus(): Map<String, Any?> {
@@ -395,6 +564,11 @@ index 0ad377c76..a99151073 100644
          val value = linkedMapOf<String, Any?>(
              "enabled" to isEnabled(),
 +            "shellAllowed" to shellAllowed(),
++            "dhizukuMode" to dhizukuMode(),
++            "dhizukuAllowed" to dhizukuAllowed(),
++            "dhizukuAvailable" to dhizukuAvailable(),
++            "dhizukuGranted" to dhizukuGranted(),
++            "identityLabel" to identityLabel(),
 +            "shellGuard" to shellGuard(),
 +            "shellAskBeforeRun" to shellAskBeforeRun(),
 +            "shellGuardCategories" to linkedMapOf(
@@ -410,7 +584,7 @@ index 0ad377c76..a99151073 100644
              "bridgeListening" to bridge.listening,
              "a11y" to linkedMapOf("enabled" to a11yEnabledInSettings(), "serviceConnected" to (PhoneRegistry.mainDriver != null)),
              "overlay" to (PhoneRegistry.overlayGate != null),
-@@ -1418,6 +1543,34 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1418,6 +1596,45 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      override fun system(): SystemApi = system
  
@@ -421,9 +595,20 @@ index 0ad377c76..a99151073 100644
 +     */
 +    override fun privilegedExec(cmd: String, timeoutMs: Int?, cwd: String?): Map<String, Any?>? {
 +        if (!shellAllowed()) return null
++        // 设备所有者不是 shell：这条通道没有 shell 身份，别让模型以为能跑 shell。
++        if (channelModeName() == "dhizuku") return dhizukuNoShell()
 +        if (privilegedChannelOff()) return null
 +        return background.exec(cmd, timeoutMs, cwd)
 +    }
++
++    private fun dhizukuNoShell(): Map<String, Any?> = mapOf(
++        "ok" to false,
++        "backend" to "dhizuku",
++        "reason" to "当前通道是 Dhizuku（设备所有者），它不提供 shell 身份；改用 dhizuku 工具，或把特权通道换成 root / Shizuku",
++    )
++
++    override fun dhizukuCommand(cmd: String, timeoutMs: Int?, cwd: String?): Map<String, Any?>? =
++        dhizukuExec(cmd, timeoutMs, cwd)
 +
 +    override fun privilegedDump(): Map<String, Any?>? {
 +        if (!shellAllowed()) return null
@@ -445,13 +630,15 @@ index 0ad377c76..a99151073 100644
      override fun androidShell(): PhoneShellExecutor = PhoneShellExecutor { ownerId, command, timeoutMs, live, confirm ->
          shell.execute(ownerId, command, timeoutMs, live, confirm)
      }
-@@ -1455,6 +1608,17 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1455,6 +1672,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          internal val keeperSwitchLock = Any()
          private const val K_POLICIES = "policies"
          private const val K_TCP_FALLBACK = "tcpFallback"
 +        private const val K_SHELL = "modelShell"
 +        private const val K_SHELL_GUARD = "shellGuard"
 +        private const val K_SHELL_ASK = "shellAskBeforeRun"
++        private const val K_DHIZUKU = "dhizukuTool"
++        private const val K_DHIZUKU_MODE = "dhizukuChannel"
 +        private const val K_GUARD_UNINSTALL = "shellGuard_uninstall"
 +        private const val K_GUARD_SECURITY = "shellGuard_security"
 +        private const val K_GUARD_FILES = "shellGuard_files"
@@ -464,10 +651,10 @@ index 0ad377c76..a99151073 100644
          private const val NOTIFY_FIX_ID = 4099
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
-index 326d39755..df1f531f9 100644
+index 326d39755..cf05a2bbc 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
-@@ -1,3246 +1,3460 @@
+@@ -1,3246 +1,3509 @@
 -package io.github.ccch1mneyyy.dsh_app.phone
 -
 -import io.github.ccch1mneyyy.dsh_app.phone.background.Reasons
@@ -3766,6 +3953,9 @@ index 326d39755..df1f531f9 100644
 +    /** #153: one-shot device facts; null while the privileged channel is not usable. */
 +    fun privilegedDump(): Map<String, Any?>? = null
 +
++    /** Dhizuku（设备所有者）通道：null 表示这个通道未选、开关没开或 Dhizuku 不可用。 */
++    fun dhizukuCommand(cmd: String, timeoutMs: Int?, cwd: String?): Map<String, Any?>? = null
++
 +    /** Whether dangerous commands are refused before they reach the channel (user choice). */
 +    fun shellGuard(): Boolean = true
 +
@@ -4400,10 +4590,12 @@ index 326d39755..df1f531f9 100644
 +        // shell / device 是「通道工具」，不是「操控手机」：它们只依赖特权通道与各自的开关，
 +        // 不跟着手机操控任务的生命周期走。否则用户一停手机操控，正在跑的 shell 也会被判
 +        // 「本轮手机操作已停止」——那正是把两者混在一起的后果。
-+        if (name == PhoneToolCatalog.SHELL || name == PhoneToolCatalog.DEVICE) {
++        if (name == PhoneToolCatalog.SHELL || name == PhoneToolCatalog.DEVICE ||
++            name == PhoneToolCatalog.DHIZUKU) {
 +            return try {
 +                when (name) {
 +                    PhoneToolCatalog.SHELL -> shell(a, scope)
++                    PhoneToolCatalog.DHIZUKU -> dhizuku(a)
 +                    else -> device()
 +                }
 +            } catch (_: InterruptedException) {
@@ -4638,6 +4830,50 @@ index 326d39755..df1f531f9 100644
 +        // 执行身份进标签：uid 0 标成 root，uid 2000 才是 shell，否则界面上两者分不出来。
 +        val label = if (uid == 0) "root" else "shell"
 +        return Out(text, error = rc != 0, summary = label, decision = if (rc == 0) "ok" else "nonzero")
++    }
++
++    /** 设备所有者命令：和 shell 同一套拦截规则，只是执行身份和设备所有者进程。 */
++    private fun dhizuku(a: Args): Out {
++        val cmd = a.text("cmd")?.trim().orEmpty()
++        // l10n:keep agent tool result
++        if (cmd.isEmpty()) return Out("需要 cmd：要执行的命令。", error = true, summary = "dhizuku", decision = "invalid")
++        val kind = SHELL_DENY.firstOrNull { (_, re) -> re.containsMatchIn(cmd) }?.first
++        if (env.shellGuard() && kind != null && env.shellGuardCategory(kind)) {
++            // l10n:keep agent tool result
++            return Out(
++                "这条命令属于「${shellCategoryLabel(kind)}」，被拦截规则拒绝了：$cmd\n" +
++                    "改用 handoff 让用户自己操作；确实需要时请用户关掉对应的拦截开关。",
++                error = true, summary = "dhizuku", decision = "refused",
++            )
++        }
++        val result = env.dhizukuCommand(cmd, a.int("timeout_ms"), a.str("cwd"))
++            ?: return Out(
++                // l10n:keep agent tool result
++                "Dhizuku 命令没有执行：需要把特权通道选成 Dhizuku、在「模型 shell 工具」页打开「允许执行 Dhizuku 命令」，" +
++                    "并让 Dhizuku 已激活且已授权本应用。",
++                error = true, summary = "dhizuku", decision = "unavailable",
++            )
++        if (result["ok"] != true) {
++            val reason = result["reason"] as? String
++            // l10n:keep agent tool result
++            return Out("设备所有者执行失败：${reason ?: "未知原因"}", error = true, summary = "dhizuku", decision = "error")
++        }
++        val rc = (result["rc"] as? Int) ?: -1
++        val out = (result["stdout"] as? String).orEmpty()
++        val err = (result["stderr"] as? String).orEmpty()
++        val text = buildString {
++            // l10n:keep agent tool result
++            append("[backend=dhizuku 设备所有者] 退出码 ").append(rc).append('\n')
++            if (out.isNotEmpty()) append(out.trimEnd())
++            if (err.isNotEmpty()) {
++                if (out.isNotEmpty()) append("\n")
++                // l10n:keep agent tool result
++                append("[stderr] ").append(err.trimEnd())
++            }
++            // l10n:keep agent tool result
++            if (out.isEmpty() && err.isEmpty()) append("（无输出）")
++        }
++        return Out(text, error = rc != 0, summary = "dhizuku", decision = if (rc == 0) "ok" else "nonzero")
 +    }
 +
 +    private fun device(): Out {
@@ -7188,7 +7424,7 @@ index b1de7f871..77010fc44 100644
          |- 银行 / 支付类 App、系统设置页、密码和验证码框默认不碰，被拦下就 `handoff`。
          |""".trimMargin()
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhonePlugin.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhonePlugin.kt
-index a8a3fd93a..92c63b08c 100644
+index a8a3fd93a..19289fd20 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhonePlugin.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhonePlugin.kt
 @@ -16,9 +16,12 @@ import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillReplaySelections
@@ -7242,12 +7478,24 @@ index a8a3fd93a..92c63b08c 100644
                  } else async(result, shortControl = true) { control.shell.configure(enabled, backend!!) }
              }
              "androidShellRequestPermission" -> async(result) { control.shell.requestShizukuPermission() }
-@@ -368,6 +384,50 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
+@@ -368,6 +384,62 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
              "openAccessibilitySettings" -> result.success(startActivity(control.accessibilitySettingsIntent()))
              "openAppDetails" -> result.success(startActivity(control.appDetailsIntent()))
              "testScreen" -> async(result) { control.testScreen() }
 +            "setShellAllowed" -> async(result) { control.setShellAllowed(call.argument<Boolean>("allowed") == true) }
 +            "shellAllowed" -> result.success(control.shellAllowed())
++            "dhizukuStatus" -> result.success(
++                mapOf(
++                    "mode" to control.dhizukuMode(),
++                    "allowed" to control.dhizukuAllowed(),
++                    "available" to control.dhizukuAvailable(),
++                    "granted" to control.dhizukuGranted(),
++                    "installed" to DhizukuBridge.packageInstalled(appContext),
++                ),
++            )
++            "setDhizukuMode" -> async(result) { control.setDhizukuMode(call.argument<Boolean>("on") == true) }
++            "setDhizukuAllowed" -> async(result) { control.setDhizukuAllowed(call.argument<Boolean>("allowed") == true) }
++            "requestDhizukuPermission" -> result.success(control.requestDhizukuPermission())
 +            "setShellGuard" -> async(result) { control.setShellGuard(call.argument<Boolean>("guard") == true) }
 +            "setShellAskBeforeRun" -> async(result) {
 +                control.setShellAskBeforeRun(call.argument<Boolean>("ask") == true)
@@ -7293,7 +7541,7 @@ index a8a3fd93a..92c63b08c 100644
              "setBackgroundMode" -> {
                  val mode = call.argument<String>("mode") ?: "off"
                  control.stopSelfChecks()
-@@ -609,6 +669,10 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
+@@ -609,6 +681,10 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
      private fun cancelledSelection(): Map<String, Any?> =
          mapOf("ok" to false, "reason" to AppStrings.get(appContext, R.string.background_selection_cancelled))
  
@@ -7344,19 +7592,20 @@ index 8d6edde25..ff3d95892 100644
          val commit = PhoneReplyCommit()
          return PhoneCallWork(
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt
-index 4ba943ab9..7f3d80f88 100644
+index 4ba943ab9..ed3fe7b70 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt
-@@ -26,6 +26,8 @@ object PhoneToolCatalog {
+@@ -26,6 +26,9 @@ object PhoneToolCatalog {
      const val HANDOFF = "handoff"
      const val ANDROID_SHELL = "android_shell"
      const val TASK = "task"
 +    const val SHELL = "shell"
++    const val DHIZUKU = "dhizuku"
 +    const val DEVICE = "device"
      const val DIAGNOSTICS = DiagnosticsTool.NAME
  
      class Tool(val name: String, val description: String, val properties: Map<String, Any?>, val required: List<String>) {
-@@ -275,6 +277,32 @@ object PhoneToolCatalog {
+@@ -275,6 +278,50 @@ object PhoneToolCatalog {
              linkedMapOf("reason" to str("要用户做什么，一句话")),
              listOf("reason"),
          ),
@@ -7371,6 +7620,24 @@ index 4ba943ab9..7f3d80f88 100644
 +            linkedMapOf(
 +                // l10n:keep agent tool catalog
 +                "cmd" to str("要执行的命令，如 dumpsys battery | head -20"),
++                // l10n:keep agent tool catalog
++                "timeout_ms" to int("超时毫秒，默认 30000，上限 300000"),
++                // l10n:keep agent tool catalog
++                "cwd" to str("工作目录，可省略"),
++            ),
++            listOf("cmd"),
++        ),
++        Tool(
++            DHIZUKU,
++            // l10n:keep agent tool catalog
++            "以设备所有者身份（Dhizuku 通道）执行一条命令，适合已授权的设备管理类操作；它**不是 shell**，没有 shell/root 身份。" +
++                // l10n:keep agent tool catalog
++                "需要用户把特权通道选成 Dhizuku、打开「允许执行 Dhizuku 命令」，并让 Dhizuku 已激活且授权本应用；否则调用会直接说明缺哪一步。" +
++                // l10n:keep agent tool catalog
++                "结果首行是 [backend=dhizuku 设备所有者]，后面是退出码和输出。卸载/改安全设置/删文件/关机这类命令同样会被拦截规则拒绝。",
++            linkedMapOf(
++                // l10n:keep agent tool catalog
++                "cmd" to str("要执行的命令，如 pm list packages | head -20"),
 +                // l10n:keep agent tool catalog
 +                "timeout_ms" to int("超时毫秒，默认 30000，上限 300000"),
 +                // l10n:keep agent tool catalog
@@ -18427,7 +18694,7 @@ index 0bfb7778a..80b7c8bb3 100644
      "placeholders": {
        "version": {
 diff --git a/app/lib/phone/phone_channel.dart b/app/lib/phone/phone_channel.dart
-index f1a3bcfda..3c7564403 100644
+index f1a3bcfda..61ef4d50e 100644
 --- a/app/lib/phone/phone_channel.dart
 +++ b/app/lib/phone/phone_channel.dart
 @@ -5,6 +5,8 @@
@@ -18560,18 +18827,23 @@ index f1a3bcfda..3c7564403 100644
    PhonePrivilegedMode get effectiveMode =>
        privileged?.mode ??
        switch (mode) {
-@@ -592,6 +645,10 @@ class PhoneStatus {
+@@ -592,6 +645,15 @@ class PhoneStatus {
      this.statusRevisionPresent = false,
      this.error,
      this.enabled = false,
 +    this.shellAllowed = false,
++    this.dhizukuMode = false,
++    this.dhizukuAllowed = false,
++    this.dhizukuAvailable = false,
++    this.dhizukuGranted = false,
++    this.identityLabel,
 +    this.shellGuard = true,
 +    this.shellAskBeforeRun = false,
 +    this.guardCategories = const {},
      this.bridgeListening = false,
      this.a11y = const PhoneA11yStatus(),
      this.a11yKeeper = const A11yKeeperStatus(),
-@@ -615,6 +672,10 @@ class PhoneStatus {
+@@ -615,6 +677,10 @@ class PhoneStatus {
        statusRevision = null,
        statusRevisionPresent = false,
        enabled = false,
@@ -18582,24 +18854,42 @@ index f1a3bcfda..3c7564403 100644
        bridgeListening = false,
        a11y = const PhoneA11yStatus(),
        a11yKeeper = const A11yKeeperStatus(),
-@@ -636,6 +697,10 @@ class PhoneStatus {
+@@ -636,6 +702,15 @@ class PhoneStatus {
          ? m['statusRevision'] as int : null,
      statusRevisionPresent: m.containsKey('statusRevision'),
      enabled: _flag(m['enabled']),
 +    shellAllowed: _flag(m['shellAllowed']),
++    dhizukuMode: _flag(m['dhizukuMode']),
++    dhizukuAllowed: _flag(m['dhizukuAllowed']),
++    dhizukuAvailable: _flag(m['dhizukuAvailable']),
++    dhizukuGranted: _flag(m['dhizukuGranted']),
++    identityLabel: m['identityLabel'] as String?,
 +    shellGuard: m['shellGuard'] == null ? true : _flag(m['shellGuard']),
 +    shellAskBeforeRun: _flag(m['shellAskBeforeRun']),
 +    guardCategories: _shellGuardCategories(m['shellGuardCategories']),
      bridgeListening: _flag(m['bridgeListening']),
      a11y: PhoneA11yStatus.fromMap(_map(m['a11y'])),
      a11yKeeper: A11yKeeperStatus.fromMap(_map(m['a11yKeeper'])),
-@@ -671,6 +736,20 @@ class PhoneStatus {
+@@ -671,6 +746,33 @@ class PhoneStatus {
  
    /// The master switch 「手机操控」.
    final bool enabled;
 +
 +  /// #153: the model may use the `shell`/`device` tools (independent of 虚拟屏).
 +  final bool shellAllowed;
++
++  /// 命令通道是否选成了 Dhizuku（设备所有者）。
++  final bool dhizukuMode;
++
++  /// 模型是否可以用 Dhizuku（设备所有者）命令。
++  final bool dhizukuAllowed;
++
++  /// Dhizuku 是否已安装、激活、可达 / 是否已授权本应用。
++  final bool dhizukuAvailable;
++  final bool dhizukuGranted;
++
++  /// 当前命令通道的执行身份文案：`shell` / `root` / `设备所有者`。
++  final String? identityLabel;
 +
 +  /// Dangerous shell commands are refused before they reach the channel.
 +  final bool shellGuard;
@@ -18614,29 +18904,72 @@ index f1a3bcfda..3c7564403 100644
    final bool bridgeListening;
    final PhoneA11yStatus a11y;
    final A11yKeeperStatus a11yKeeper;
-@@ -697,12 +776,17 @@ class PhoneStatus {
+@@ -697,12 +799,27 @@ class PhoneStatus {
    /// waiting to start, or one still draining. Mirrors the native refusal of 解除限制.
    bool get anyTaskBusy => task.active || tasks.any((t) => t.active || t.pendingCalls > 0 || t.draining);
  
 -  PhoneStatus copyWith({bool? enabled, bool? ready, Object? error = _keepError}) => PhoneStatus(
 +  PhoneStatus copyWith({bool? enabled, bool? ready, Object? error = _keepError,
-+      bool? shellAllowed, bool? shellGuard, bool? shellAskBeforeRun}) => PhoneStatus(
++      bool? shellAllowed,
++    bool? dhizukuMode,
++    bool? dhizukuAllowed,
++    bool? dhizukuAvailable,
++    bool? dhizukuGranted,
++    String? identityLabel, bool? shellGuard, bool? shellAskBeforeRun}) => PhoneStatus(
      ready: ready ?? this.ready,
      error: identical(error, _keepError) ? this.error : error as String?,
      statusRevision: statusRevision,
      statusRevisionPresent: statusRevisionPresent,
      enabled: enabled ?? this.enabled,
 +    shellAllowed: shellAllowed ?? this.shellAllowed,
++    dhizukuMode: dhizukuMode ?? this.dhizukuMode,
++    dhizukuAllowed: dhizukuAllowed ?? this.dhizukuAllowed,
++    dhizukuAvailable: dhizukuAvailable ?? this.dhizukuAvailable,
++    dhizukuGranted: dhizukuGranted ?? this.dhizukuGranted,
++    identityLabel: identityLabel ?? this.identityLabel,
 +    shellGuard: shellGuard ?? this.shellGuard,
 +    shellAskBeforeRun: shellAskBeforeRun ?? this.shellAskBeforeRun,
 +    guardCategories: guardCategories,
      bridgeListening: bridgeListening,
      a11y: a11y,
      a11yKeeper: a11yKeeper,
-@@ -796,6 +880,170 @@ class PhoneOverlayPrefs {
+@@ -796,6 +913,203 @@ class PhoneOverlayPrefs {
    int get hashCode => Object.hash(idleOpacity, autoCollapse, edgeGlow, systemIsland);
  }
  
++/// Dhizuku（设备所有者）通道状态。它**不占 uid 号**，身份就叫「设备所有者」。
++class PhoneDhizukuStatus {
++  const PhoneDhizukuStatus({
++    this.mode = false,
++    this.allowed = false,
++    this.available = false,
++    this.granted = false,
++    this.installed = false,
++  });
++
++  factory PhoneDhizukuStatus.fromMap(Map<Object?, Object?>? m) => PhoneDhizukuStatus(
++    mode: _flag(m?['mode']),
++    allowed: _flag(m?['allowed']),
++    available: _flag(m?['available']),
++    granted: _flag(m?['granted']),
++    installed: _flag(m?['installed']),
++  );
++
++  /// 当前命令通道是否选成了 Dhizuku。
++  final bool mode;
++
++  /// 模型是否允许执行 Dhizuku 命令。
++  final bool allowed;
++
++  /// Dhizuku 是否已安装、已激活、可达。
++  final bool available;
++
++  /// 本应用是否已被 Dhizuku 授权。
++  final bool granted;
++
++  final bool installed;
++}
++
 +// ── 息屏保活 / 全局省电 ──────────────────────────────────────────────────────
 +
 +/// 设置 → 特权通道与工具 → 保活 (`keepAlivePrefs` / `setKeepAlivePrefs`), plus
@@ -18804,7 +19137,7 @@ index f1a3bcfda..3c7564403 100644
  // ── Results ──────────────────────────────────────────────────────────────────
  
  /// Only explicit one-shot native choices may answer an engine approval.
-@@ -871,16 +1119,22 @@ class PhoneFinish {
+@@ -871,16 +1185,22 @@ class PhoneFinish {
        PhoneFinish(closed: closed, busy: busy, opened: opened, launched: launched, notified: notified, current: false);
  }
  
@@ -18831,7 +19164,7 @@ index f1a3bcfda..3c7564403 100644
  }
  
  /// Reply of `testScreen`: the main screen read once.
-@@ -1544,6 +1798,91 @@ class PhoneChannel {
+@@ -1544,6 +1864,109 @@ class PhoneChannel {
  
    Future<PhoneResult> setBackgroundMode(PhoneBackgroundMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
@@ -18839,6 +19172,24 @@ index f1a3bcfda..3c7564403 100644
 +  Future<bool> setShellAllowed(bool allowed) => _bool('setShellAllowed', {'allowed': allowed});
 +
 +  Future<bool> shellAllowed() => _bool('shellAllowed');
++
++  /// Dhizuku（设备所有者）通道：它是命令通道，不提供 shell 身份。
++  Future<PhoneDhizukuStatus> dhizukuStatus() async {
++    try {
++      final map = await _methods.invokeMapMethod<Object?, Object?>('dhizukuStatus');
++      return PhoneDhizukuStatus.fromMap(map);
++    } on MissingPluginException {
++      return const PhoneDhizukuStatus();
++    } on PlatformException {
++      return const PhoneDhizukuStatus();
++    }
++  }
++
++  Future<bool> setDhizukuMode(bool on) => _bool('setDhizukuMode', {'on': on});
++
++  Future<bool> setDhizukuAllowed(bool allowed) => _bool('setDhizukuAllowed', {'allowed': allowed});
++
++  Future<bool> requestDhizukuPermission() => _bool('requestDhizukuPermission');
 +
 +  Future<bool> setShellGuard(bool guard) => _bool('setShellGuard', {'guard': guard});
 +
@@ -18923,7 +19274,7 @@ index f1a3bcfda..3c7564403 100644
    /// The caller gates these actions on the advertised versioned capabilities.
    Future<PhoneResult> setPrivilegedMode(PhonePrivilegedMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
-@@ -1689,6 +2028,33 @@ class PhoneChannel {
+@@ -1689,6 +2112,33 @@ class PhoneChannel {
      }
    }
  
@@ -18957,7 +19308,7 @@ index f1a3bcfda..3c7564403 100644
    /// The 悬浮条 settings; null without the native side.
    Future<PhoneOverlayPrefs?> overlayPrefs() => _overlay('overlayPrefs');
  
-@@ -1758,6 +2124,17 @@ class PhoneChannel {
+@@ -1758,6 +2208,17 @@ class PhoneChannel {
      }
    }
  
@@ -18975,7 +19326,7 @@ index f1a3bcfda..3c7564403 100644
    /// The turn that drove the phone ended: closes the overlay and ends the
    /// task; with [reopen], brings the app forward on [sessionId] (just the app
    /// when null) if it is in the background, and says whether it came up.
-@@ -1801,3 +2178,14 @@ class PhoneChannel {
+@@ -1801,3 +2262,14 @@ class PhoneChannel {
      }
    }
  }
@@ -19123,10 +19474,10 @@ index 000000000..235ff6c97
 +  KeepAlivePrefsController.new,
 +);
 diff --git a/app/lib/state/phone_state.dart b/app/lib/state/phone_state.dart
-index 85816854d..fd840408e 100644
+index 85816854d..03454a228 100644
 --- a/app/lib/state/phone_state.dart
 +++ b/app/lib/state/phone_state.dart
-@@ -289,6 +289,60 @@ class PhoneController extends Notifier<PhoneState> {
+@@ -289,6 +289,67 @@ class PhoneController extends Notifier<PhoneState> {
  
    Future<bool> setBackgroundPreview(bool enabled) => _thenRefresh(_channel.setBackgroundPreview(enabled));
  
@@ -19178,6 +19529,13 @@ index 85816854d..fd840408e 100644
 +
 +  Future<bool> setShellGuard(bool guard) => _thenRefresh(_channel.setShellGuard(guard));
 +
++  /// Dhizuku（设备所有者）通道与它的命令开关。
++  Future<bool> setDhizukuMode(bool on) => _thenRefresh(_channel.setDhizukuMode(on));
++
++  Future<bool> setDhizukuAllowed(bool allowed) => _thenRefresh(_channel.setDhizukuAllowed(allowed));
++
++  Future<bool> requestDhizukuPermission() => _channel.requestDhizukuPermission();
++
 +  Future<bool> setShellGuardCategory(String kind, bool allowed) =>
 +      _thenRefresh(_channel.setShellGuardCategory(kind, allowed));
 +
@@ -19187,7 +19545,7 @@ index 85816854d..fd840408e 100644
    /// Refused before any channel call when the native side doesn't offer [mode].
    Future<PhoneResult> setPrivilegedMode(PhonePrivilegedMode mode) =>
        _ifSupported(mode, () => _channel.setPrivilegedMode(mode));
-@@ -491,6 +545,27 @@ class PhoneController extends Notifier<PhoneState> {
+@@ -491,6 +552,27 @@ class PhoneController extends Notifier<PhoneState> {
  
  final phoneProvider = NotifierProvider<PhoneController, PhoneState>(PhoneController.new);
  
@@ -21785,10 +22143,10 @@ index 013c283a5..2f2953d71 100644
        ],
 diff --git a/app/lib/ui/phone/phone_extra_page.dart b/app/lib/ui/phone/phone_extra_page.dart
 new file mode 100644
-index 000000000..60107c2f6
+index 000000000..02fd9fa4c
 --- /dev/null
 +++ b/app/lib/ui/phone/phone_extra_page.dart
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,137 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -21834,6 +22192,23 @@ index 000000000..60107c2f6
 +              title: '特权通道',
 +              subtitle: privilegedSummary(bg),
 +              onTap: () => _push(context, const PhonePrivilegedPage()),
++            ),
++            ListPageRow(
++              icon: AppIcons.terminal,
++              title: 'Dhizuku（设备所有者）',
++              subtitle: status.dhizukuMode
++                  ? '命令通道：设备所有者（不提供 shell，虚拟屏与手机操控不可用）'
++                  : status.dhizukuAvailable
++                  ? '可选：命令以设备所有者身份执行，不提供 shell 身份'
++                  : '未安装 / 未激活 Dhizuku：装上并在 Dhizuku 里激活后可选',
++              subtitleMaxLines: 3,
++              onTap: () => unawaited(
++                ref.read(phoneProvider.notifier).setDhizukuMode(!status.dhizukuMode),
++              ),
++              trailing: Switch(
++                value: status.dhizukuMode,
++                onChanged: (v) => unawaited(ref.read(phoneProvider.notifier).setDhizukuMode(v)),
++              ),
 +            ),
 +          ],
 +        ),
@@ -21894,7 +22269,8 @@ index 000000000..60107c2f6
 +            ),
 +            ListPageRow(
 +              icon: Icons.terminal,
-+              title: '模型 shell 工具',
++              // 执行身份是 root 就别再写 shell：两者 uid 不同，混在一个标签里分不出来。
++              title: '模型 ${status.identityLabel ?? 'shell'} 工具',
 +              subtitle: status.shellAllowed ? '已允许：可执行 dumpsys / pm / settings' : '已禁止：模型拿不到 shell',
 +              onTap: () => _push(context, const ShellToolPage()),
 +              trailing: Switch(
@@ -21984,10 +22360,10 @@ index 214d076f1..972b93e5f 100644
                ),
 diff --git a/app/lib/ui/phone/privileged_channel_page.dart b/app/lib/ui/phone/privileged_channel_page.dart
 new file mode 100644
-index 000000000..7881ade20
+index 000000000..63e4b0718
 --- /dev/null
 +++ b/app/lib/ui/phone/privileged_channel_page.dart
-@@ -0,0 +1,416 @@
+@@ -0,0 +1,428 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -22002,6 +22378,7 @@ index 000000000..7881ade20
 +import '../common/segmented_pill.dart';
 +import '../shell/page_frame.dart';
 +import '../theme/app_icons.dart';
++import '../theme/theme.dart';
 +import 'dnd_mode_page.dart' show shizukuDownloadUrl;
 +import 'background_advanced.dart';
 +import 'phone_widgets.dart';
@@ -22113,7 +22490,8 @@ index 000000000..7881ade20
 +  @override
 +  Widget build(BuildContext context) {
 +    final l10n = context.l10n;
-+    final bg = ref.watch(phoneProvider.select((s) => s.status.background));
++    final status = ref.watch(phoneProvider.select((s) => s.status));
++    final bg = status.background;
 +    final view = _view ?? (bg.mode == PhoneBackgroundMode.off ? PhoneBackgroundMode.shizuku : bg.mode);
 +    final usable = bg.androidOk;
 +
@@ -22164,7 +22542,17 @@ index 000000000..7881ade20
 +        PhoneOptionsFold(
 +          margin: _groupMargin,
 +          title: '更换连接方式',
-+          children: [ListPageCard(margin: const EdgeInsets.fromLTRB(16, 0, 16, 0), children: _channelChoices(bg))],
++          children: [
++            // 切换通道时淡入淡出：直接换卡会显得生硬。
++            AnimatedSwitcher(
++              duration: AppMotion.of(context, AppMotion.quick),
++              child: ListPageCard(
++                key: ValueKey(bg.effectiveMode.name),
++                margin: const EdgeInsets.fromLTRB(16, 0, 16, 0),
++                children: _channelChoices(bg),
++              ),
++            ),
++          ],
 +        ),
 +        PhoneOptionsFold(
 +          margin: _groupMargin,
@@ -22406,10 +22794,10 @@ index 000000000..7881ade20
 +}
 diff --git a/app/lib/ui/phone/shell_tool_page.dart b/app/lib/ui/phone/shell_tool_page.dart
 new file mode 100644
-index 000000000..87f22764a
+index 000000000..e4a0932f0
 --- /dev/null
 +++ b/app/lib/ui/phone/shell_tool_page.dart
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,219 @@
 +// 模型 shell 工具: what the model may run on this phone, what it may not, and the
 +// one switch that allows it. The tool rides 特权通道 (shell uid) but has its own
 +// consent, so opening the channel never silently hands the model a shell.
@@ -22446,6 +22834,8 @@ index 000000000..87f22764a
 +  Widget build(BuildContext context, WidgetRef ref) {
 +    final status = ref.watch(phoneProvider).status;
 +    final allowed = status.shellAllowed;
++    final dhizukuMode = status.dhizukuMode;
++    final allowedDhizuku = status.dhizukuAllowed;
 +    final guard = status.shellGuard;
 +    final ask = status.shellAskBeforeRun;
 +    final identity = status.background.shell;
@@ -22545,20 +22935,57 @@ index 000000000..87f22764a
 +        ),
 +        ListPageCard(
 +          margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
++          title: 'Dhizuku（设备所有者）',
++          children: [
++            ListPageRow(
++              icon: AppIcons.systemAccess,
++              title: '把命令通道换成 Dhizuku',
++              subtitle: status.background.effectiveReady && !status.dhizukuAvailable
++                  ? 'Dhizuku 未安装或未激活：装了并在 Dhizuku 里激活后可用'
++                  : '设备所有者不提供 shell 身份：选它时 shell 工具不可用，虚拟屏与手机操控也不可用',
++              subtitleMaxLines: 3,
++              onTap: () => unawaited(notifier.setDhizukuMode(!dhizukuMode)),
++              trailing: Switch(value: dhizukuMode, onChanged: (v) => unawaited(notifier.setDhizukuMode(v))),
++            ),
++            ListPageRow(
++              icon: AppIcons.terminal,
++              title: '允许执行 Dhizuku 命令',
++              subtitle: status.dhizukuGranted
++                  ? '已授权：模型可以以设备所有者身份执行命令'
++                  : '尚未授权：先在 Dhizuku 里给本应用授权，否则命令会被拒绝',
++              subtitleMaxLines: 3,
++              onTap: dhizukuMode ? () => unawaited(notifier.setDhizukuAllowed(!allowedDhizuku)) : null,
++              trailing: Switch(
++                value: allowedDhizuku,
++                onChanged: dhizukuMode ? (v) => unawaited(notifier.setDhizukuAllowed(v)) : null,
++              ),
++            ),
++            ListPageRow(
++              icon: AppIcons.refresh,
++              title: '向 Dhizuku 请求授权',
++              subtitle: status.dhizukuAvailable ? '会打开 Dhizuku 的授权页' : 'Dhizuku 不可用',
++              onTap: status.dhizukuAvailable
++                  ? () => unawaited(notifier.requestDhizukuPermission())
++                  : null,
++            ),
++          ],
++        ),
++        ListPageCard(
++          margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
 +          title: '当前身份',
 +          children: [
 +            Padding(
 +              padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
 +              child: Text(
-+                '当前身份：${identity?.label ?? '未连接'}',
++                '当前身份：${status.identityLabel ?? identity?.label ?? '未连接'}',
 +                style: theme.textTheme.titleSmall,
 +              ),
 +            ),
 +            Padding(
 +              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
 +              child: Text(
-+                status.background.ready
-+                    ? '特权通道（$channel）已就绪，命令会以这个 UID 执行。'
++                status.background.effectiveReady
++                    ? '特权通道（$channel）已就绪，命令会以这个身份执行。'
 +                    : '特权通道未就绪：${status.background.reason ?? '未连接'}',
 +                style: theme.textTheme.bodySmall?.copyWith(
 +                  color: theme.colorScheme.onSurfaceVariant,
