@@ -22806,7 +22806,7 @@ index 000000000..8bbf55fe9
 +}
 diff --git a/app/lib/ui/phone/shell_tool_page.dart b/app/lib/ui/phone/shell_tool_page.dart
 new file mode 100644
-index 000000000..f5abce195
+index 000000000..0dad0ede8
 --- /dev/null
 +++ b/app/lib/ui/phone/shell_tool_page.dart
 @@ -0,0 +1,240 @@
@@ -22850,12 +22850,6 @@ index 000000000..f5abce195
 +    final dhizukuMode = status.dhizukuMode;
 +    // 身份判定：特权通道（uid 0/2000）与设备所有者并列；两个都没有就是"无特权"。
 +    final privileged = status.background;
-+    // 命令来源的三个身份：root(uid 0) / shell(uid 2000) / Dhizuku(设备所有者)。
-+    final commandWord = identityText.startsWith('root')
-+        ? 'root'
-+        : identityText == '设备所有者'
-+        ? 'Dhizuku'
-+        : 'shell';
 +    final identityText = privileged.effectiveReady
 +        ? switch (privileged.effectiveMode) {
 +            PhonePrivilegedMode.root => 'root · UID 0',
@@ -22866,6 +22860,12 @@ index 000000000..f5abce195
 +        : status.dhizukuMode
 +        ? '设备所有者'
 +        : '无特权';
++    // 命令来源的三个身份：root(uid 0) / shell(uid 2000) / Dhizuku(设备所有者)。
++    final commandWord = identityText.startsWith('root')
++        ? 'root'
++        : identityText == '设备所有者'
++        ? 'Dhizuku'
++        : 'shell';
 +    final allowedDhizuku = status.dhizukuAllowed;
 +    final guard = status.shellGuard;
 +    final ask = status.shellAskBeforeRun;
