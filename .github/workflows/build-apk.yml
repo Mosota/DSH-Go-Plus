@@ -68,8 +68,10 @@ jobs:
             || { echo "stale patch: the dhizuku row is missing"; exit 1; }
           grep -q "title: '命令'," app/lib/ui/phone/phone_extra_page.dart \
             || { echo "stale patch: the tool card is not named 命令"; exit 1; }
-          grep -q 'const Duration(milliseconds: 200)' app/lib/ui/phone/privileged_channel_page.dart \
-            || { echo "stale patch: the channel switch animation is missing"; exit 1; }
+          grep -q '_pending == mode' app/lib/ui/phone/privileged_channel_page.dart \
+            || { echo "stale patch: the channel tap feedback is missing"; exit 1; }
+          grep -q 'const Duration(milliseconds: 220)' app/lib/ui/phone/privileged_channel_page.dart \
+            || { echo "stale patch: the channel row highlight is missing"; exit 1; }
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
