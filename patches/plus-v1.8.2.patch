@@ -28277,10 +28277,10 @@ index 214d076f1..ecf7e9be4 100644
                ),
 diff --git a/app/lib/ui/phone/privileged_channel_page.dart b/app/lib/ui/phone/privileged_channel_page.dart
 new file mode 100644
-index 000000000..a3cb6aa2a
+index 000000000..74c031d5a
 --- /dev/null
 +++ b/app/lib/ui/phone/privileged_channel_page.dart
-@@ -0,0 +1,472 @@
+@@ -0,0 +1,480 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -28534,6 +28534,14 @@ index 000000000..a3cb6aa2a
 +    if (bg.selectionPendingMs > 0) {
 +      final seconds = (bg.selectionPendingMs / 1000).round();
 +      return '正在连接通道（已 $seconds 秒）…点「重新检查此通道」可重试';
++    }
++    // root 未就绪时给可操作的原因，别只写"还没准备好"。
++    if (bg.effectiveMode == PhonePrivilegedMode.root) {
++      final root = bg.root;
++      if (root.starting) return '正在启动 root 通道…';
++      if (root.available == false) return 'root 不可用：在 root 管理器里允许 DSH Go Plus，再点「重新检查此通道」';
++      if (!root.connected) return 'root 未连接：在 root 管理器里授权后点「重新检查此通道」';
++      if (root.reasonCode case final code? when code.isNotEmpty) return 'root 通道失败：$code';
 +    }
 +    return bg.reason ?? l10n.phoneNotReadyYet;
 +  }
