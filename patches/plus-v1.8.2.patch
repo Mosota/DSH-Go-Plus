@@ -22158,10 +22158,10 @@ index 013c283a5..2f2953d71 100644
        ],
 diff --git a/app/lib/ui/phone/phone_extra_page.dart b/app/lib/ui/phone/phone_extra_page.dart
 new file mode 100644
-index 000000000..a24e562c6
+index 000000000..23c79fe41
 --- /dev/null
 +++ b/app/lib/ui/phone/phone_extra_page.dart
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,137 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -22189,12 +22189,6 @@ index 000000000..a24e562c6
 +  @override
 +  Widget build(BuildContext context, WidgetRef ref) {
 +    final status = ref.watch(phoneProvider.select((s) => s.status));
-+    // 工具名跟着执行身份走：root / shell / 命令（设备所有者）。
-+    final toolName = status.dhizukuMode
-+        ? '命令'
-+        : status.background.effectiveReady && status.background.effectiveMode == PhonePrivilegedMode.root
-+        ? 'root'
-+        : 'shell';
 +    final phone = ref.read(phoneProvider.notifier);
 +    final bg = status.background;
 +    final keep = ref.watch(keepAlivePrefsProvider);
@@ -22291,7 +22285,7 @@ index 000000000..a24e562c6
 +            ListPageRow(
 +              icon: Icons.terminal,
 +              // 执行身份是 root 就别再写 shell：两者 uid 不同，混在一个标签里分不出来。
-+              title: '模型 $toolName 工具',
++              title: '命令',
 +              subtitle: status.shellAllowed ? '已允许：可执行 dumpsys / pm / settings' : '已禁止：模型拿不到 shell',
 +              onTap: () => _push(context, const ShellToolPage()),
 +              trailing: Switch(
