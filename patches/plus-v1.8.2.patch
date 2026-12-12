@@ -763,10 +763,10 @@ index 0ad377c76..44dc35185 100644
          private const val NOTIFY_FIX_ID = 4099
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
-index 326d39755..38548b858 100644
+index 326d39755..bf4258059 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
-@@ -1,3246 +1,3509 @@
+@@ -1,3246 +1,3514 @@
 -package io.github.ccch1mneyyy.dsh_app.phone
 -
 -import io.github.ccch1mneyyy.dsh_app.phone.background.Reasons
@@ -4695,10 +4695,15 @@ index 326d39755..38548b858 100644
 +        }
 +    }
 +
-+    private fun execute(name: String, a: Args, scope: SerialWorker.Scope, callOwner: AtomicReference<PhoneTasks.Owner?>,
++    /** 模型看到的命令工具名跟着身份走（root / shell）；内部只认一个名字。 */
++    private fun canonicalToolName(raw: String): String =
++        if (raw == "root" || raw == "shell") PhoneToolCatalog.SHELL else raw
++
++    private fun execute(rawName: String, a: Args, scope: SerialWorker.Scope, callOwner: AtomicReference<PhoneTasks.Owner?>,
 +                        prepared: PreparedCall?, progress: ((WorkerCheckpoint) -> Unit)? = null,
 +                        systemReceipt: ((Out) -> Unit)? = null,
 +                        completion: PlanCallCompletion? = null, deadline: DispatchDeadline, deadlineElapsedMs: Long?): Out {
++        val name = canonicalToolName(rawName)
 +        // shell / device 是「通道工具」，不是「操控手机」：它们只依赖特权通道与各自的开关，
 +        // 不跟着手机操控任务的生命周期走。否则用户一停手机操控，正在跑的 shell 也会被判
 +        // 「本轮手机操作已停止」——那正是把两者混在一起的后果。
