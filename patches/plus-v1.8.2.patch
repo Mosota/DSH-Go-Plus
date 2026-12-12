@@ -27394,7 +27394,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..1a6929b2a 100644
+index 4359651d2..000ef2cc3 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -27403,7 +27403,7 @@ index 4359651d2..1a6929b2a 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -477,26 +479,69 @@ Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> image
+@@ -477,26 +479,71 @@ Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> image
    if (images.isEmpty) return Future.value();
    // Returning from a picture must not restore the composer's hidden keyboard.
    FocusManager.instance.primaryFocus?.unfocus();
@@ -27425,11 +27425,14 @@ index 4359651d2..1a6929b2a 100644
 -      barrierColor: Colors.black.withValues(alpha: 0.92),
 +      // 不设 barrierColor：它会在第一帧就刷一层黑，那就是"黑一下"的来源。
        transitionDuration: AppMotion.of(context, AppMotion.standard),
-       reverseTransitionDuration: AppMotion.of(context, AppMotion.quick),
+-      reverseTransitionDuration: AppMotion.of(context, AppMotion.quick),
 -      pageBuilder: (context, animation, _) => FadeTransition(
 -        opacity: animation,
 -        child: _ImageViewer(images: List.unmodifiable(images), initialPage: initialPage.clamp(0, images.length - 1)),
 -      ),
++      // 返回不做过渡：那段淡出会让页面四周（状态栏/导航栏一带）露出一圈黑。
++      // 直接切回对话，没有任何黑边，也没有线性淡出。
++      reverseTransitionDuration: Duration.zero,
 +      pageBuilder: (context, animation, _) {
 +        final fade = CurvedAnimation(parent: animation, curve: Curves.easeOut);
 +        // 黑幕和图片一起淡：进入时从"聊天页"渐暗到大图，返回时反过来，
@@ -27480,7 +27483,7 @@ index 4359651d2..1a6929b2a 100644
    @override
    State<_ImageViewer> createState() => _ImageViewerState();
  }
-@@ -505,6 +550,25 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -505,6 +552,25 @@ class _ImageViewerState extends State<_ImageViewer> {
    late int _page = widget.initialPage;
    final _loads = <int, Future<ImageProvider>>{};
  
@@ -27506,7 +27509,7 @@ index 4359651d2..1a6929b2a 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -543,6 +607,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,6 +609,8 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27515,7 +27518,7 @@ index 4359651d2..1a6929b2a 100644
              errorBuilder: (_, _, _) => _placeholder(index, failed: true),
            ),
          );
-@@ -577,7 +643,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -577,7 +645,10 @@ class _ImageViewerState extends State<_ImageViewer> {
                    itemCount: widget.images.length,
                    initialPage: widget.initialPage,
                    itemBuilder: _picture,
