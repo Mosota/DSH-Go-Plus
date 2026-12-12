@@ -16090,7 +16090,7 @@ index 000000000..c4bf11b88
 +}
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/overlay/VscreenOverlayService.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/overlay/VscreenOverlayService.kt
 new file mode 100644
-index 000000000..c05186c3f
+index 000000000..4e3f87cb2
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/overlay/VscreenOverlayService.kt
 @@ -0,0 +1,1477 @@
@@ -16548,7 +16548,7 @@ index 000000000..c05186c3f
 +        view.scaleX = APPEAR_SCALE
 +        view.scaleY = APPEAR_SCALE
 +        // 从下方稍稍托上来，收尾向上落位：跟手感的减速曲线，不是线性淡入。
-+        view.translationY = dp(APPEAR_RISE_DP)
++        view.translationY = dp(APPEAR_RISE_DP).toFloat()
 +        view.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
 +            .setDuration(ANIM_MS).setInterpolator(OverlayMotion.emphasized).start()
 +    }
@@ -16565,7 +16565,7 @@ index 000000000..c05186c3f
 +        // Always animate here: the transition is how the window leaves, not a flourish, and a
 +        // ROM with animators off should still see it collapse rather than vanish.
 +        view.animate().cancel()
-+        view.animate().alpha(0f).scaleX(APPEAR_SCALE).scaleY(APPEAR_SCALE).translationY(dp(APPEAR_RISE_DP))
++        view.animate().alpha(0f).scaleX(APPEAR_SCALE).scaleY(APPEAR_SCALE).translationY(dp(APPEAR_RISE_DP).toFloat())
 +            .setDuration(ANIM_MS).setInterpolator(OverlayMotion.emphasized)
 +            .withEndAction { then() }.start()
 +    }
