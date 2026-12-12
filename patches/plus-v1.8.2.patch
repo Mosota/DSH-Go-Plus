@@ -27394,7 +27394,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..6e3476019 100644
+index 4359651d2..7a5217404 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -27403,7 +27403,12 @@ index 4359651d2..6e3476019 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -477,26 +479,75 @@ Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> image
+@@ -473,30 +475,79 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+     openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
+ 
+ /// Pictures of one draft/message, including stored pictures not loaded yet.
+-Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images, {int initialPage = 0}) {
++Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images, {int initialPage = 0}) async {
    if (images.isEmpty) return Future.value();
    // Returning from a picture must not restore the composer's hidden keyboard.
    FocusManager.instance.primaryFocus?.unfocus();
