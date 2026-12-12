@@ -392,7 +392,7 @@ index 909b5ba0a..4005f38a3 100644
  
      companion object {
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
-index 0ad377c76..3e14dcd2e 100644
+index 0ad377c76..898ce1410 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 @@ -31,12 +31,14 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
@@ -462,10 +462,13 @@ index 0ad377c76..3e14dcd2e 100644
      }, { end ->
          try {
              operatorBridge.endRun(end.sessionId, end.runId)
-@@ -297,6 +323,12 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -297,6 +323,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      }
  
      private fun unavailableTool(name: String): ToolOutput? {
++        if (name == PhoneToolCatalog.DHIZUKU && (!dhizukuMode() || !dhizukuAllowed())) {
++            return ToolOutput("Dhizuku 通道没启用，或没允许模型执行 Dhizuku 命令；到「特权通道与工具 › Dhizuku（设备所有者）」里开启。", isError = true)
++        }
 +        if (name == "root" && channelModeName() != "root") {
 +            return ToolOutput("这条工具以 root(uid 0) 执行，当前特权通道不是 root；要用 shell(uid 2000) 就用 shell 工具。", isError = true)
 +        }
@@ -475,7 +478,7 @@ index 0ad377c76..3e14dcd2e 100644
          if (name != PhoneToolCatalog.TASK) return null
          val selection = try { flutterPrefs.getString(OPERATOR_MODEL_KEY, null) } catch (_: ClassCastException) { null }
          return if (PhoneToolCatalog.hasOperatorModel(selection)) null else PhoneOperatorBridge.unavailable()
-@@ -469,7 +501,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -469,7 +504,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          PhoneRegistry.controlListener = this
          PhoneRegistry.unlocks = { policies().unlocks }
          // Never enter registry from a BackgroundControl callback's ownership monitor.
@@ -492,7 +495,7 @@ index 0ad377c76..3e14dcd2e 100644
          background.onPreviewChanged = { main.post { preview.refresh() } }
          background.localOcrAllowed = { target ->
              isEnabled() && !isLocked() && target.packageName != app.packageName &&
-@@ -487,6 +527,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -487,6 +530,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                  }
              })
          }
@@ -507,7 +510,7 @@ index 0ad377c76..3e14dcd2e 100644
          // The app's start: a force stop took the accessibility service out of the settings.
          cleanupIo.execute { taskJournal.load(); emitStatus() }
          ticker.execute {
-@@ -499,6 +547,111 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -499,6 +550,112 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      fun isEnabled(): Boolean = switchedOn(app)
  
@@ -612,14 +615,15 @@ index 0ad377c76..3e14dcd2e 100644
 +
 +    /** 模型侧 `dhizuku` 工具：只在选了这个通道且开关打开时可用。 */
 +    fun dhizukuExec(cmd: String, timeoutMs: Int?, cwd: String?): Map<String, Any?>? {
-+        if (!dhizukuAllowed()) return null
++        // 两个开关都要开：启用 Dhizuku 通道，且允许模型执行 Dhizuku 命令。
++        if (!dhizukuMode() || !dhizukuAllowed()) return null
 +        return DhizukuBridge.exec(cmd, timeoutMs, cwd)
 +    }
 +
      /** Off stops control tasks after any in-flight keeper settings write; diagnostics keeps its transport.
       * On needs an engine restart (the UI does it); the rebind gap never holds this switch.
       */
-@@ -1003,6 +1156,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1003,6 +1160,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      fun appDetailsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
  
@@ -648,7 +652,7 @@ index 0ad377c76..3e14dcd2e 100644
      /** Debug probe only. The worker builds values; only the successful caller may persist them. */
      internal fun collectNavigationMaterial(driver: io.github.ccch1mneyyy.dsh_app.phone.a11y.MainScreenDriver,
                                            seq: Int, publish: (ByteArray) -> Unit) {
-@@ -1136,8 +1311,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1136,8 +1315,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      /** Called only on ticker: complete sampling and revision assignment cannot interleave. */
      private fun captureStatus(): Map<String, Any?> {
@@ -677,7 +681,7 @@ index 0ad377c76..3e14dcd2e 100644
              "bridgeListening" to bridge.listening,
              "a11y" to linkedMapOf("enabled" to a11yEnabledInSettings(), "serviceConnected" to (PhoneRegistry.mainDriver != null)),
              "overlay" to (PhoneRegistry.overlayGate != null),
-@@ -1400,8 +1595,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1400,8 +1599,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? {
          if (screen != PhoneScreen.BACKGROUND) return null
@@ -688,7 +692,7 @@ index 0ad377c76..3e14dcd2e 100644
      }
  
      override fun a11yState(): A11yState = when {
-@@ -1413,11 +1608,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1413,11 +1612,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      override fun backgroundUnavailable(): String {
          val reason = (backgroundStatus()["reason"] as? String)?.let { "（$it）" } ?: ""
          // l10n:keep agent stop reason
@@ -732,7 +736,7 @@ index 0ad377c76..3e14dcd2e 100644
      override fun androidShell(): PhoneShellExecutor = PhoneShellExecutor { ownerId, command, timeoutMs, live, confirm ->
          shell.execute(ownerId, command, timeoutMs, live, confirm)
      }
-@@ -1455,6 +1681,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1455,6 +1685,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          internal val keeperSwitchLock = Any()
          private const val K_POLICIES = "policies"
          private const val K_TCP_FALLBACK = "tcpFallback"
@@ -753,10 +757,10 @@ index 0ad377c76..3e14dcd2e 100644
          private const val NOTIFY_FIX_ID = 4099
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
-index 326d39755..bf4258059 100644
+index 326d39755..3460c4376 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
-@@ -1,3246 +1,3514 @@
+@@ -1,3246 +1,3517 @@
 -package io.github.ccch1mneyyy.dsh_app.phone
 -
 -import io.github.ccch1mneyyy.dsh_app.phone.background.Reasons
@@ -4414,7 +4418,10 @@ index 326d39755..bf4258059 100644
 +    }
 +
 +    /** Cheap refusals must not start a native task or acquire a screen lease. */
-+    internal fun rejection(name: String): ToolOutput? {
++    internal fun rejection(rawName: String): ToolOutput? {
++        // 模型那边命令工具叫 root / shell（跟身份一致）；这里先归一化再校验，
++        // 否则会在校验阶段就被判成"没有这个手机工具"。
++        val name = canonicalToolName(rawName)
 +        if (name !in PhoneToolCatalog.names && name != FOCUS_TEXT) {
 +            // l10n:keep agent tool result
 +            return ToolOutput("没有这个手机工具：$name。可用：${PhoneToolCatalog.names.joinToString("、")}", isError = true)
