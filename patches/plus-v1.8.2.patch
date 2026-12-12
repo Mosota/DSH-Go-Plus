@@ -27446,7 +27446,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..a1b3b1542 100644
+index 4359651d2..86ee4b1db 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -27455,7 +27455,7 @@ index 4359651d2..a1b3b1542 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,30 +475,79 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,30 +475,75 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27491,7 +27491,6 @@ index 4359651d2..a1b3b1542 100644
 +        // 进入：图放大 + 淡入，黑幕跟着渐暗（非线性 easeOutCubic）。
 +        // 返回：黑幕立刻撤掉，只剩图缩小淡出——否则那层渐隐的黑就是"返回时四周变黑"。
 +        final fade = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-+        final scale = Tween<double>(begin: 0.94, end: 1).animate(fade);
 +        return AnimatedBuilder(
 +          animation: fade,
 +          builder: (context, _) => ColoredBox(
@@ -27500,13 +27499,10 @@ index 4359651d2..a1b3b1542 100644
 +            ),
 +            child: FadeTransition(
 +              opacity: fade,
-+              child: ScaleTransition(
-+                scale: scale,
-+                child: _ImageViewer(
++              child: _ImageViewer(
 +                images: List.unmodifiable(images),
 +                initialPage: firstIndex,
 +                firstProvider: firstProvider,
-+              ),
 +              ),
 +            ),
 +          ),
@@ -27543,7 +27539,7 @@ index 4359651d2..a1b3b1542 100644
    @override
    State<_ImageViewer> createState() => _ImageViewerState();
  }
-@@ -505,6 +556,25 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -505,6 +552,25 @@ class _ImageViewerState extends State<_ImageViewer> {
    late int _page = widget.initialPage;
    final _loads = <int, Future<ImageProvider>>{};
  
@@ -27569,7 +27565,7 @@ index 4359651d2..a1b3b1542 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +603,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +599,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27581,7 +27577,7 @@ index 4359651d2..a1b3b1542 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,6 +616,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,6 +612,8 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27590,7 +27586,17 @@ index 4359651d2..a1b3b1542 100644
              errorBuilder: (_, _, _) => _placeholder(index, failed: true),
            ),
          );
-@@ -577,7 +652,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -562,7 +633,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+     final name = widget.images[index].name;
+     // Its own (see-through) Scaffold keeps save notices above the dark veil.
+     return Theme(
+-      data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
++      // 不用玻璃模糊：BackdropFilter 在缩放/淡入里会重采样，动画收尾时再重绘一帧，就是按钮"闪一下"。
++      data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: false),
+       child: Scaffold(
+         backgroundColor: Colors.transparent,
+         body: AnnotatedRegion<SystemUiOverlayStyle>(
+@@ -577,7 +649,10 @@ class _ImageViewerState extends State<_ImageViewer> {
                    itemCount: widget.images.length,
                    initialPage: widget.initialPage,
                    itemBuilder: _picture,
