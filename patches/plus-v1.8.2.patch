@@ -30124,10 +30124,10 @@ index 000000000..e45efd265
 +}
 diff --git a/app/lib/ui/phone/shell_tool_page.dart b/app/lib/ui/phone/shell_tool_page.dart
 new file mode 100644
-index 000000000..6f02d97b6
+index 000000000..d2bc69c35
 --- /dev/null
 +++ b/app/lib/ui/phone/shell_tool_page.dart
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,225 @@
 +// 模型 shell 工具: what the model may run on this phone, what it may not, and the
 +// one switch that allows it. The tool rides 特权通道 (shell uid) but has its own
 +// consent, so opening the channel never silently hands the model a shell.
@@ -30167,21 +30167,26 @@ index 000000000..6f02d97b6
 +    final allowed = status.shellAllowed;
 +    // 身份判定：特权通道（uid 0/2000）与设备所有者并列；两个都没有就是"无特权"。
 +    final privileged = status.background;
-+    final identityText = privileged.effectiveReady
++    // 身份可以同时有两个：特权通道（root / shell）与 Dhizuku（设备所有者）并列，
++    // 不是谁覆盖谁，所以两个都可用时就都写出来。
++    final channelIdentity = privileged.effectiveReady
 +        ? switch (privileged.effectiveMode) {
 +            PhonePrivilegedMode.root => 'root · UID 0',
 +            PhonePrivilegedMode.shizuku || PhonePrivilegedMode.sui => 'shell · UID 2000',
 +            PhonePrivilegedMode.adb => '自连 ADB',
-+            PhonePrivilegedMode.off => status.dhizukuMode ? '设备所有者' : '无特权',
++            PhonePrivilegedMode.off => null,
 +          }
-+        : status.dhizukuMode
-+        ? '设备所有者'
-+        : '无特权';
++        : null;
++    final identities = [
++      if (channelIdentity != null) channelIdentity,
++      if (status.dhizukuMode) '设备所有者',
++    ];
++    final identityText = identities.isEmpty ? '无特权' : identities.join(' ｜ ');
 +    // 命令来源的三个身份：root(uid 0) / shell(uid 2000) / Dhizuku(设备所有者)。
-+    final commandWord = identityText.startsWith('root')
++    final commandWord = channelIdentity == null
++        ? (status.dhizukuMode ? 'Dhizuku' : 'shell')
++        : channelIdentity.startsWith('root')
 +        ? 'root'
-+        : identityText == '设备所有者'
-+        ? 'Dhizuku'
 +        : 'shell';
 +    final allowedDhizuku = status.dhizukuAllowed;
 +    final guard = status.shellGuard;
@@ -30311,10 +30316,12 @@ index 000000000..6f02d97b6
 +            Padding(
 +              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
 +              child: Text(
-+                identityText == '无特权'
-+                    ? '没有可用的特权通道，也没有启用 Dhizuku：命令不会执行。'
-+                    : identityText == '设备所有者'
++                identities.isEmpty
++                    ? '没有可用的身份：既没有特权通道，也没启用 Dhizuku，命令不会执行。'
++                    : channelIdentity == null
 +                    ? 'Dhizuku 已授权：命令以设备所有者身份执行（不提供 shell / root）。'
++                    : status.dhizukuMode
++                    ? '特权通道与 Dhizuku 都可用：命令按你实际选用的工具决定用哪个身份。'
 +                    : '特权通道已就绪，命令会以这个身份执行。',
 +                style: theme.textTheme.bodySmall?.copyWith(
 +                  color: theme.colorScheme.onSurfaceVariant,
