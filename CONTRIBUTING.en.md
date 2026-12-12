@@ -1,3 +1,5 @@
 # Contributing
 
-This repository does not accept pull requests. Use [Issues](https://github.com/Mosota/DSH-Go-Plus/issues) for bugs and suggestions.
+Pull requests and issues are welcome. Keep changes small and explain why and what they affect.
+
+Released under AGPL-3.0.
