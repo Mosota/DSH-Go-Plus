@@ -278,21 +278,15 @@ jobs:
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: |
-            DSH Go Plus 1.8.2（构建 ${{ github.run_number }}）
-
-            - 安装：下载 dsh-go-arm64-release.apk 直接覆盖安装（保留数据）。网络不稳可下同目录的 .part.00…05，再 cat part.* > 包.apk
-            - 校验：同目录 dsh-go-arm64-release.apk.sha256 给出对应 SHA-256
+          NOTES: DSH Go Plus 1.8.2
         run: |
           set -euo pipefail
           TAG="v1.8.2-plus.${{ github.run_number }}"
           gh release create "$TAG" --repo "${{ github.repository }}" \
-            --title "DSH Go Plus 1.8.2 (build ${{ github.run_number }})" --notes "$NOTES" || true
+            --title "DSH Go Plus 1.8.2" --notes "$NOTES" || true
           cp app/build/app/outputs/flutter-apk/app-arm64-release.apk dsh-go-arm64-release.apk
           sha256sum dsh-go-arm64-release.apk > dsh-go-arm64-release.apk.sha256
           cat dsh-go-arm64-release.apk.sha256
-          rm -f dsh-go-arm64-release.apk.part.*
-          split -b 40M -d -a 2 dsh-go-arm64-release.apk dsh-go-arm64-release.apk.part.
-          gh release upload "$TAG" dsh-go-arm64-release.apk dsh-go-arm64-release.apk.sha256 dsh-go-arm64-release.apk.part.* \
+          gh release upload "$TAG" dsh-go-arm64-release.apk dsh-go-arm64-release.apk.sha256 \
             --repo "${{ github.repository }}" --clobber
           echo "https://github.com/${{ github.repository }}/releases/tag/$TAG"
