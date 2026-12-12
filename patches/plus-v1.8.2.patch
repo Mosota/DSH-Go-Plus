@@ -356,39 +356,6 @@ index 000000000..1428b3182
 +        }.let { out.toString() to err.toString() }
 +    }
 +}
-diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/McpServer.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/McpServer.kt
-index f226f3aea..359449545 100644
---- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/McpServer.kt
-+++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/McpServer.kt
-@@ -57,6 +57,8 @@ class McpServer(
-     private val serverVersion: String = "1",
-     private val diagnostics: ((Map<String, Any?>, PhoneCaller?) -> ToolOutput)? = null,
-     private val unavailableTool: ((String) -> ToolOutput?)? = null,
-+    /** 列给模型的名字（气泡上看到的就是它）；null 表示用原名。 */
-+    private val shownName: ((String) -> String)? = null,
- ) {
-     sealed interface Dispatch {
-         /** Nothing to send (notification, response, blank line). */
-@@ -114,10 +116,17 @@ class McpServer(
-             "ping" -> Dispatch.Reply(result(id, emptyMap<String, Any?>()))
-             "tools/list" -> {
-                 val unavailable = unavailableTool
--                val listed = if (unavailable == null) tools else {
-+                val renamed = shownName?.let { f ->
-+                    tools.map { t ->
-+                        val n = t["name"] as? String
-+                        val shown = n?.let(f)
-+                        if (n != null && shown != null && shown != n) t + ("name" to shown) else t
-+                    }
-+                } ?: tools
-+                val listed = if (unavailable == null) renamed else {
-                     // Subscribe before reading availability so a concurrent setting change cannot be lost.
-                     onToolsList?.invoke()
--                    tools.filter { unavailable(it.getValue("name") as String) == null }
-+                    renamed.filter { unavailable(it.getValue("name") as String) == null }
-                 }
-                 Dispatch.Reply(result(id, mapOf("tools" to listed)))
-             }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt
 index 98be7f771..fded0edb5 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt
@@ -425,7 +392,7 @@ index 909b5ba0a..4005f38a3 100644
  
      companion object {
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
-index 0ad377c76..44dc35185 100644
+index 0ad377c76..3e14dcd2e 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 @@ -31,12 +31,14 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
@@ -455,15 +422,25 @@ index 0ad377c76..44dc35185 100644
  import io.github.ccch1mneyyy.dsh_app.runtime.DshService
  import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
  import java.io.File
-@@ -265,14 +268,26 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -265,14 +268,37 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          })
      internal val operatorBridge = PhoneOperatorBridge(SystemClock::elapsedRealtime, trace.processId)
      private val flutterPrefs = app.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
 -    private val server = McpServer(PhoneToolCatalog.listJson(), { name, args, _ -> sessions.run(sessions.admit(null), name, args) }, SERVER_VERSION,
-+    /** 模型看到的「命令」工具名 = 当前身份；调用时再换回内部名。 */
-+    private fun shownCommandName(): String = if (channelModeName() == "root") "root" else "shell"
++    /** 「命令」工具在模型那边分成 root 与 shell 两条：身份不同，就不能叫同一个名字。 */
++    private fun toolsWithIdentities(): List<Map<String, Any?>> {
++        val base = PhoneToolCatalog.listJson()
++        val cmd = base.firstOrNull { it["name"] == PhoneToolCatalog.SHELL } ?: return base
++        val rest = base.filter { it["name"] != PhoneToolCatalog.SHELL }
++        fun variant(name: String, who: String, extra: String) = cmd + mapOf(
++            "name" to name,
++            "description" to ((cmd["description"] as? String)?.let { "$who：$extra\n$it" } ?: extra),
++        )
++        return rest + variant("root", "root", "以 root(uid 0) 执行；只在特权通道是 root 时可用。") +
++            variant("shell", "shell", "以 shell(uid 2000) 执行；Shizuku / Sui / 自连 ADB 时可用。")
++    }
 +
-+    private val server = McpServer(PhoneToolCatalog.listJson(), { name, args, _ ->
++    private val server = McpServer(toolsWithIdentities(), { name, args, _ ->
 +        val internal = if (name == "root" || name == "shell") {
 +            PhoneToolCatalog.SHELL
 +        } else name
@@ -471,21 +448,34 @@ index 0ad377c76..44dc35185 100644
 +    }, SERVER_VERSION,
          diagnostics = { args, caller -> trace.call(null, caller, DiagnosticsTool.NAME, SystemClock.elapsedRealtime()) {
              RuntimeController.get(app).diagnosticsTool.call(args, caller)
--        } }, unavailableTool = ::unavailableTool)
-+        } }, unavailableTool = ::unavailableTool,
-+        shownName = { name -> if (name == PhoneToolCatalog.SHELL) shownCommandName() else name })
+         } }, unavailableTool = ::unavailableTool)
      private val bridge = PhoneBridge(server, { line -> logger(line) }, { call ->
          if (call.name == DiagnosticsTool.NAME) PhoneCallWork({ call.run() })
          else if (call.name == PhoneToolCatalog.TASK) operatorBridge.admit(call, sessions)
 -        else if (call.name == PhoneCore.REPLAY) replayWork(call) else sessions.nativeToolWork(call)
 +        else if (call.name == PhoneCore.REPLAY) replayWork(call)
 +        // 通道工具（shell / device）只借特权通道，不受「本轮手机操控已停止」影响。
++        // 通道工具（root / shell / device / dhizuku）只借特权通道，不受「本轮手机操控已停止」影响。
 +        else sessions.nativeToolWork(call, channelTool = call.name == PhoneToolCatalog.SHELL ||
-+            call.name == PhoneToolCatalog.DEVICE)
++            call.name == "root" || call.name == "shell" ||
++            call.name == PhoneToolCatalog.DEVICE || call.name == PhoneToolCatalog.DHIZUKU)
      }, { end ->
          try {
              operatorBridge.endRun(end.sessionId, end.runId)
-@@ -469,7 +484,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -297,6 +323,12 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+     }
+ 
+     private fun unavailableTool(name: String): ToolOutput? {
++        if (name == "root" && channelModeName() != "root") {
++            return ToolOutput("这条工具以 root(uid 0) 执行，当前特权通道不是 root；要用 shell(uid 2000) 就用 shell 工具。", isError = true)
++        }
++        if (name == "shell" && channelModeName() == "root") {
++            return ToolOutput("这条工具以 shell(uid 2000) 执行，当前特权通道是 root；要用 root 就用 root 工具。", isError = true)
++        }
+         if (name != PhoneToolCatalog.TASK) return null
+         val selection = try { flutterPrefs.getString(OPERATOR_MODEL_KEY, null) } catch (_: ClassCastException) { null }
+         return if (PhoneToolCatalog.hasOperatorModel(selection)) null else PhoneOperatorBridge.unavailable()
+@@ -469,7 +501,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          PhoneRegistry.controlListener = this
          PhoneRegistry.unlocks = { policies().unlocks }
          // Never enter registry from a BackgroundControl callback's ownership monitor.
@@ -502,7 +492,7 @@ index 0ad377c76..44dc35185 100644
          background.onPreviewChanged = { main.post { preview.refresh() } }
          background.localOcrAllowed = { target ->
              isEnabled() && !isLocked() && target.packageName != app.packageName &&
-@@ -487,6 +510,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -487,6 +527,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                  }
              })
          }
@@ -517,7 +507,7 @@ index 0ad377c76..44dc35185 100644
          // The app's start: a force stop took the accessibility service out of the settings.
          cleanupIo.execute { taskJournal.load(); emitStatus() }
          ticker.execute {
-@@ -499,6 +530,111 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -499,6 +547,111 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      fun isEnabled(): Boolean = switchedOn(app)
  
@@ -629,7 +619,7 @@ index 0ad377c76..44dc35185 100644
      /** Off stops control tasks after any in-flight keeper settings write; diagnostics keeps its transport.
       * On needs an engine restart (the UI does it); the rebind gap never holds this switch.
       */
-@@ -1003,6 +1139,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1003,6 +1156,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      fun appDetailsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
  
@@ -658,7 +648,7 @@ index 0ad377c76..44dc35185 100644
      /** Debug probe only. The worker builds values; only the successful caller may persist them. */
      internal fun collectNavigationMaterial(driver: io.github.ccch1mneyyy.dsh_app.phone.a11y.MainScreenDriver,
                                            seq: Int, publish: (ByteArray) -> Unit) {
-@@ -1136,8 +1294,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1136,8 +1311,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      /** Called only on ticker: complete sampling and revision assignment cannot interleave. */
      private fun captureStatus(): Map<String, Any?> {
@@ -687,7 +677,7 @@ index 0ad377c76..44dc35185 100644
              "bridgeListening" to bridge.listening,
              "a11y" to linkedMapOf("enabled" to a11yEnabledInSettings(), "serviceConnected" to (PhoneRegistry.mainDriver != null)),
              "overlay" to (PhoneRegistry.overlayGate != null),
-@@ -1400,8 +1578,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1400,8 +1595,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? {
          if (screen != PhoneScreen.BACKGROUND) return null
@@ -698,7 +688,7 @@ index 0ad377c76..44dc35185 100644
      }
  
      override fun a11yState(): A11yState = when {
-@@ -1413,11 +1591,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1413,11 +1608,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      override fun backgroundUnavailable(): String {
          val reason = (backgroundStatus()["reason"] as? String)?.let { "（$it）" } ?: ""
          // l10n:keep agent stop reason
@@ -742,7 +732,7 @@ index 0ad377c76..44dc35185 100644
      override fun androidShell(): PhoneShellExecutor = PhoneShellExecutor { ownerId, command, timeoutMs, live, confirm ->
          shell.execute(ownerId, command, timeoutMs, live, confirm)
      }
-@@ -1455,6 +1664,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1455,6 +1681,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          internal val keeperSwitchLock = Any()
          private const val K_POLICIES = "policies"
          private const val K_TCP_FALLBACK = "tcpFallback"
