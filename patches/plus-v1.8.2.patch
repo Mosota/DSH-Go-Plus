@@ -7703,22 +7703,23 @@ index 8d6edde25..04b4b382a 100644
          private const val MAX_APPS_PER_SCOPE = 16
          // An implementation memory bound, not a measured throughput limit. Never evict a fence.
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt
-index 4ba943ab9..4674d0d9b 100644
+index 4ba943ab9..80822b14d 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolCatalog.kt
-@@ -26,6 +26,11 @@ object PhoneToolCatalog {
+@@ -26,6 +26,12 @@ object PhoneToolCatalog {
      const val HANDOFF = "handoff"
      const val ANDROID_SHELL = "android_shell"
      const val TASK = "task"
-+    // 名字就是身份：这条工具走特权通道（root/Shizuku 等），聊天气泡显示 root；
-+    // uid 2000 的 shell 由上游 android_shell 负责，两者在界面上才分得开。
-+    const val SHELL = "root"
++    // 中性名：这条工具走的是当前特权通道，可能是 root(uid 0)、shell(uid 2000) 或
++    // Dhizuku；把名字写成 root 会在 shizuku 下撒谎。真实身份由结果首行
++    // （backend / uid）给出，界面照它显示。
++    const val SHELL = "command"
 +    const val DHIZUKU = "dhizuku"
 +    const val DEVICE = "device"
      const val DIAGNOSTICS = DiagnosticsTool.NAME
  
      class Tool(val name: String, val description: String, val properties: Map<String, Any?>, val required: List<String>) {
-@@ -56,7 +61,7 @@ object PhoneToolCatalog {
+@@ -56,7 +62,7 @@ object PhoneToolCatalog {
          linkedMapOf<String, Any?>("type" to "string", "enum" to values, "description" to description)
  
      // l10n:keep agent tool catalog
@@ -7727,7 +7728,7 @@ index 4ba943ab9..4674d0d9b 100644
  
      // l10n:keep agent tool catalog
      private val TARGET_TEXT = str("目标可见文字，精确匹配；与id二选一。screen可省略，沿本任务最近屏；重名改用run完整选择器")
-@@ -85,14 +90,14 @@ object PhoneToolCatalog {
+@@ -85,14 +91,14 @@ object PhoneToolCatalog {
          Tool(
              OPEN,
              // l10n:keep agent tool catalog
@@ -7744,7 +7745,7 @@ index 4ba943ab9..4674d0d9b 100644
              ),
              emptyList(),
          ),
-@@ -173,14 +178,14 @@ object PhoneToolCatalog {
+@@ -173,14 +179,14 @@ object PhoneToolCatalog {
          Tool(
              SCREEN,
              // l10n:keep agent tool catalog
@@ -7761,7 +7762,7 @@ index 4ba943ab9..4674d0d9b 100644
              ),
              emptyList(),
          ),
-@@ -248,10 +253,10 @@ object PhoneToolCatalog {
+@@ -248,10 +254,10 @@ object PhoneToolCatalog {
          Tool(
              TAP_XY,
              // l10n:keep agent tool catalog
@@ -7774,7 +7775,7 @@ index 4ba943ab9..4674d0d9b 100644
                  // l10n:keep agent tool catalog
                  "x" to int("横坐标（像素，从 0 开始）"),
                  // l10n:keep agent tool catalog
-@@ -275,6 +280,50 @@ object PhoneToolCatalog {
+@@ -275,6 +281,50 @@ object PhoneToolCatalog {
              linkedMapOf("reason" to str("要用户做什么，一句话")),
              listOf("reason"),
          ),
