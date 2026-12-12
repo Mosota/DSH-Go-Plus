@@ -27470,7 +27470,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..a70b041f5 100644
+index 4359651d2..471f5b2d6 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -27620,19 +27620,22 @@ index 4359651d2..a70b041f5 100644
        child: Scaffold(
          backgroundColor: Colors.transparent,
          body: AnnotatedRegion<SystemUiOverlayStyle>(
-@@ -577,7 +649,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -577,7 +649,13 @@ class _ImageViewerState extends State<_ImageViewer> {
                    itemCount: widget.images.length,
                    initialPage: widget.initialPage,
                    itemBuilder: _picture,
 -                  onPageChanged: (page) => setState(() => _page = page),
 +                  onPageChanged: (page) {
++                    // 首帧也会回调一次同一页：这时候 setState 会把顶部按钮整块重建，
++                    // 看着就是"按钮又加载了一次"。
++                    if (page == _page) return;
 +                    setState(() => _page = page);
 +                    _prefetch(page);
 +                  },
                    onTap: () => Navigator.of(context).maybePop(),
                    onLongPress: _menu,
                  ),
-@@ -592,6 +667,7 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -592,6 +670,7 @@ class _ImageViewerState extends State<_ImageViewer> {
                        icon: AppIcons.close,
                        tooltip: l10n.commonClose,
                        grouped: false,
@@ -27640,7 +27643,12 @@ index 4359651d2..a70b041f5 100644
                        onPressed: () => Navigator.of(context).maybePop(),
                      ),
                      const SizedBox(width: 12),
-@@ -621,6 +697,7 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -617,10 +696,11 @@ class _ImageViewerState extends State<_ImageViewer> {
+                     ),
+                     const SizedBox(width: 12),
+                     GallerySaveButton(
+-                      key: ValueKey(index),
++                      key: const ValueKey('gallery-save'),
                        load: () => _bytes(index),
                        name: name.isEmpty ? null : name,
                        grouped: false,
