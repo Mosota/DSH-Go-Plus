@@ -27842,10 +27842,10 @@ index 000000000..fec99ac87
 +}
 diff --git a/app/lib/ui/phone/dhizuku_page.dart b/app/lib/ui/phone/dhizuku_page.dart
 new file mode 100644
-index 000000000..0b3786769
+index 000000000..5bf03663f
 --- /dev/null
 +++ b/app/lib/ui/phone/dhizuku_page.dart
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,90 @@
 +// Dhizuku（设备所有者）: 与特权通道并列的第二种身份。它不提供 shell，
 +// 所以开关只说"启用"，执行权限单独由「命令」页的那个开关决定。
 +
@@ -27876,8 +27876,14 @@ index 000000000..0b3786769
 +          margin: const EdgeInsets.fromLTRB(16, 12, 16, 12),
 +          title: '状态',
 +          children: [
-+            CheckRow(label: '已安装 Dhizuku', done: status.dhizukuAvailable),
++            CheckRow(label: 'Dhizuku 可用（已安装、已激活、可连）', done: status.dhizukuAvailable),
 +            CheckRow(label: '已授权给 DSH Go Plus', done: status.dhizukuGranted),
++            ListPageRow(
++              icon: AppIcons.refresh,
++              title: '重新检查状态',
++              subtitle: '向 Dhizuku 重新问一次安装 / 激活 / 授权情况',
++              onTap: () => unawaited(notifier.setDhizukuMode(enabled)),
++            ),
 +          ],
 +        ),
 +        ListPageCard(
@@ -28159,10 +28165,10 @@ index 911e8ee8e..dd4cf0faf 100644
    const PhoneControlScreen({super.key});
 diff --git a/app/lib/ui/phone/phone_extra_page.dart b/app/lib/ui/phone/phone_extra_page.dart
 new file mode 100644
-index 000000000..23c79fe41
+index 000000000..d4038b369
 --- /dev/null
 +++ b/app/lib/ui/phone/phone_extra_page.dart
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,133 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -28173,6 +28179,7 @@ index 000000000..23c79fe41
 +import '../common/list_page_row.dart';
 +import '../shell/page_frame.dart';
 +import '../theme/app_icons.dart';
++import 'dhizuku_page.dart';
 +import 'dnd_mode_page.dart';
 +import 'privileged_channel_page.dart';
 +import 'shell_tool_page.dart';
@@ -28209,22 +28216,17 @@ index 000000000..23c79fe41
 +              subtitle: privilegedSummary(bg),
 +              onTap: () => _push(context, const PhonePrivilegedPage()),
 +            ),
++            // 二级菜单入口（不是开关）：点进去才有启用 / 授权 / 状态。
 +            ListPageRow(
 +              icon: AppIcons.terminal,
 +              title: 'Dhizuku（设备所有者）',
 +              subtitle: status.dhizukuMode
-+                  ? '已启用：命令以设备所有者身份执行（与特权通道并列，不覆盖它）'
++                  ? '已启用：命令以设备所有者身份执行（与特权通道并列）'
 +                  : status.dhizukuAvailable
-+                  ? '可选：命令以设备所有者身份执行，与 root / shell 并列'
-+                  : '未安装 / 未激活 Dhizuku：装上并在 Dhizuku 里激活后可选',
++                  ? '未启用：点进去可以启用，与 root / shell 并列'
++                  : '未安装 / 未激活 Dhizuku',
 +              subtitleMaxLines: 3,
-+              onTap: () => unawaited(
-+                ref.read(phoneProvider.notifier).setDhizukuMode(!status.dhizukuMode),
-+              ),
-+              trailing: Switch(
-+                value: status.dhizukuMode,
-+                onChanged: (v) => unawaited(ref.read(phoneProvider.notifier).setDhizukuMode(v)),
-+              ),
++              onTap: () => _push(context, const DhizukuPage()),
 +            ),
 +          ],
 +        ),
@@ -28854,10 +28856,10 @@ index 000000000..48445791e
 +}
 diff --git a/app/lib/ui/phone/shell_tool_page.dart b/app/lib/ui/phone/shell_tool_page.dart
 new file mode 100644
-index 000000000..9d987d405
+index 000000000..6f02d97b6
 --- /dev/null
 +++ b/app/lib/ui/phone/shell_tool_page.dart
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,218 @@
 +// 模型 shell 工具: what the model may run on this phone, what it may not, and the
 +// one switch that allows it. The tool rides 特权通道 (shell uid) but has its own
 +// consent, so opening the channel never silently hands the model a shell.
@@ -28943,9 +28945,11 @@ index 000000000..9d987d405
 +            ListPageRow(
 +              icon: AppIcons.systemAccess,
 +              title: '允许模型执行 Dhizuku 命令',
-+              subtitle: status.dhizukuGranted
-+                  ? '已授权：模型可以以设备所有者身份执行命令'
-+                  : '尚未授权：到「特权通道与工具 › Dhizuku」里请求授权，否则命令会被拒绝',
++              subtitle: allowedDhizuku
++                  ? (status.dhizukuGranted
++                      ? '已允许，且 Dhizuku 已授权：模型可以以设备所有者身份执行命令'
++                      : '已允许，但 Dhizuku 还没授权给它：命令会被 Dhizuku 拒绝，到「Dhizuku（设备所有者）」里请求授权')
++                  : '已禁止：模型拿不到设备所有者身份',
 +              subtitleMaxLines: 3,
 +              onTap: () => unawaited(notifier.setDhizukuAllowed(!allowedDhizuku)),
 +              trailing: Switch(
