@@ -27470,7 +27470,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..896c34586 100644
+index 4359651d2..fc263c626 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -27479,7 +27479,7 @@ index 4359651d2..896c34586 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,38 +475,119 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,38 +475,148 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27488,6 +27488,7 @@ index 4359651d2..896c34586 100644
    if (images.isEmpty) return Future.value();
    // Returning from a picture must not restore the composer's hidden keyboard.
    FocusManager.instance.primaryFocus?.unfocus();
+-  return Navigator.of(context).push(
 +  // 先把首图解码好，并把同一个 provider 交给查看器：第一帧就是全尺寸图，
 +  // 既不会先显示缩略图（那就是"闪一下"），也不会出现空占位。
 +  final firstIndex = initialPage.clamp(0, images.length - 1);
@@ -27500,7 +27501,29 @@ index 4359651d2..896c34586 100644
 +    // 解码失败：查看器里显示失败占位。
 +  }
 +  if (!context.mounted) return;
-   return Navigator.of(context).push(
++  // 顶部按钮挂在 Overlay 上：它们不属于路由页面，页面重建/动画都不会让它们消失。
++  final page = ValueNotifier<int>(firstIndex);
++  final navigator = Navigator.of(context);
++  final overlay = Overlay.of(context);
++  OverlayEntry? chrome;
++  void removeChrome() {
++    chrome?.remove();
++    chrome = null;
++  }
++  chrome = OverlayEntry(
++    builder: (ctx) => Positioned(
++      top: MediaQuery.paddingOf(ctx).top + 6,
++      left: 12,
++      right: 12,
++      child: _GalleryChrome(
++        page: page,
++        images: images,
++        onClose: () => navigator.maybePop(),
++      ),
++    ),
++  );
++  overlay.insert(chrome);
++  return navigator.push(
      PageRouteBuilder<void>(
        opaque: false,
 -      barrierColor: Colors.black.withValues(alpha: 0.92),
@@ -27515,10 +27538,13 @@ index 4359651d2..896c34586 100644
 +        initialPage: firstIndex,
 +        firstProvider: firstProvider,
 +        entry: animation,
++        onPage: (index) => page.value = index,
        ),
      ),
 -  );
 +  ).whenComplete(() {
++    removeChrome();
++    page.dispose();
 +    if (!context.mounted) return;
 +    // 看图页把状态栏/导航栏设成透明+浅色图标；返回后按 App 主题还回去，
 +    // 否则系统栏会留一圈黑边。
@@ -27541,6 +27567,7 @@ index 4359651d2..896c34586 100644
 +    required this.initialPage,
 +    this.firstProvider,
 +    this.entry,
++    this.onPage,
 +  });
  
    final List<ViewerImage> images;
@@ -27549,8 +27576,11 @@ index 4359651d2..896c34586 100644
 +  /// 打开前已经解码好的首图：有它就不会先画缩略图或占位。
 +  final ImageProvider? firstProvider;
 +
-+  /// 路由动画：只作用于黑幕与图片，顶部按钮不参与，免得跟着淡入淡出像"闪"。
++  /// 路由动画：只作用于黑幕与图片。
 +  final Animation<double>? entry;
++
++  /// 页号变了告诉外面（顶部按钮在 Overlay 上，由它自己显示）。
++  final ValueChanged<int>? onPage;
 +
    @override
    State<_ImageViewer> createState() => _ImageViewerState();
@@ -27606,7 +27636,7 @@ index 4359651d2..896c34586 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +616,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +645,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27618,7 +27648,7 @@ index 4359651d2..896c34586 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,6 +629,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,6 +658,8 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27627,17 +27657,18 @@ index 4359651d2..896c34586 100644
              errorBuilder: (_, _, _) => _placeholder(index, failed: true),
            ),
          );
-@@ -562,7 +650,8 @@ class _ImageViewerState extends State<_ImageViewer> {
-     final name = widget.images[index].name;
+@@ -556,10 +673,6 @@ class _ImageViewerState extends State<_ImageViewer> {
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final l10n = context.l10n;
+-    final padding = MediaQuery.paddingOf(context);
+-    final index = _page;
+-    final name = widget.images[index].name;
      // Its own (see-through) Scaffold keeps save notices above the dark veil.
      return Theme(
--      data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
-+      // 不用玻璃模糊：BackdropFilter 在缩放/淡入里会重采样，动画收尾时再重绘一帧，就是按钮"闪一下"。
-+      data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: false),
-       child: Scaffold(
-         backgroundColor: Colors.transparent,
-         body: AnnotatedRegion<SystemUiOverlayStyle>(
-@@ -573,14 +662,23 @@ class _ImageViewerState extends State<_ImageViewer> {
+       data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
+@@ -573,56 +686,23 @@ class _ImageViewerState extends State<_ImageViewer> {
            child: Stack(
              children: [
                Positioned.fill(
@@ -27654,36 +27685,121 @@ index 4359651d2..896c34586 100644
 +                    // 看着就是"按钮又加载了一次"。
 +                    if (page == _page) return;
 +                    setState(() => _page = page);
++                    widget.onPage?.call(page);
 +                    _prefetch(page);
 +                  },
                    onTap: () => Navigator.of(context).maybePop(),
                    onLongPress: _menu,
                  ),
-+                ),
-               ),
-               Positioned(
-                 top: padding.top + 6,
-@@ -592,6 +690,7 @@ class _ImageViewerState extends State<_ImageViewer> {
-                       icon: AppIcons.close,
-                       tooltip: l10n.commonClose,
-                       grouped: false,
-+                      plain: true,
-                       onPressed: () => Navigator.of(context).maybePop(),
-                     ),
-                     const SizedBox(width: 12),
-@@ -617,10 +716,11 @@ class _ImageViewerState extends State<_ImageViewer> {
-                     ),
-                     const SizedBox(width: 12),
-                     GallerySaveButton(
+-              ),
+-              Positioned(
+-                top: padding.top + 6,
+-                left: 12,
+-                right: 12,
+-                child: Row(
+-                  children: [
+-                    GlassIconButton(
+-                      icon: AppIcons.close,
+-                      tooltip: l10n.commonClose,
+-                      grouped: false,
+-                      onPressed: () => Navigator.of(context).maybePop(),
+-                    ),
+-                    const SizedBox(width: 12),
+-                    Expanded(
+-                      child: Column(
+-                        mainAxisSize: MainAxisSize.min,
+-                        children: [
+-                          if (widget.images.length > 1)
+-                            Text(
+-                              '${index + 1} / ${widget.images.length}',
+-                              key: const ValueKey('attachment-gallery-page'),
+-                              style: const TextStyle(color: Colors.white, fontSize: 14),
+-                            ),
+-                          if (name.isNotEmpty)
+-                            Text(
+-                              name,
+-                              maxLines: 1,
+-                              overflow: TextOverflow.ellipsis,
+-                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+-                            ),
+-                        ],
+-                      ),
+-                    ),
+-                    const SizedBox(width: 12),
+-                    GallerySaveButton(
 -                      key: ValueKey(index),
-+                      key: const ValueKey('gallery-save'),
-                       load: () => _bytes(index),
-                       name: name.isEmpty ? null : name,
-                       grouped: false,
-+                      plain: true,
-                     ),
-                   ],
+-                      load: () => _bytes(index),
+-                      name: name.isEmpty ? null : name,
+-                      grouped: false,
+-                    ),
+-                  ],
                  ),
+               ),
+             ],
+@@ -632,3 +712,63 @@ class _ImageViewerState extends State<_ImageViewer> {
+     );
+   }
+ }
++
++/// 顶部按钮条：挂在 Overlay 上，跟页面重建无关，所以不会"消失一下再出现"。
++class _GalleryChrome extends StatelessWidget {
++  const _GalleryChrome({required this.page, required this.images, required this.onClose});
++
++  final ValueNotifier<int> page;
++  final List<ViewerImage> images;
++  final VoidCallback onClose;
++
++  @override
++  Widget build(BuildContext context) {
++    final l10n = context.l10n;
++    return ValueListenableBuilder<int>(
++      valueListenable: page,
++      builder: (context, index, _) {
++        final name = images[index].name;
++        return Row(
++          children: [
++            GlassIconButton(
++              icon: AppIcons.close,
++              tooltip: l10n.commonClose,
++              grouped: false,
++              onPressed: onClose,
++            ),
++            const SizedBox(width: 12),
++            Expanded(
++              child: Column(
++                mainAxisSize: MainAxisSize.min,
++                children: [
++                  if (images.length > 1)
++                    Text(
++                      '${index + 1} / ${images.length}',
++                      key: const ValueKey('attachment-gallery-page'),
++                      style: const TextStyle(color: Colors.white, fontSize: 14),
++                    ),
++                  if (name.isNotEmpty)
++                    Text(
++                      name,
++                      maxLines: 1,
++                      overflow: TextOverflow.ellipsis,
++                      style: const TextStyle(color: Colors.white70, fontSize: 12),
++                    ),
++                ],
++              ),
++            ),
++            const SizedBox(width: 12),
++            GallerySaveButton(
++              key: const ValueKey('gallery-save'),
++              load: () async => imageProviderBytes(
++                await (images[index].image ?? images[index].load!()),
++              ),
++              name: name.isEmpty ? null : name,
++              grouped: false,
++            ),
++          ],
++        );
++      },
++    );
++  }
++}
 diff --git a/app/lib/ui/chat/widgets/image_actions.dart b/app/lib/ui/chat/widgets/image_actions.dart
 index 4f71bd6e8..02ce3e2d5 100644
 --- a/app/lib/ui/chat/widgets/image_actions.dart
