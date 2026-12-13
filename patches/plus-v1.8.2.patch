@@ -27470,7 +27470,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..95efc565e 100644
+index 4359651d2..da54158d0 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -27479,7 +27479,7 @@ index 4359651d2..95efc565e 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,38 +475,167 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,38 +475,176 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27538,6 +27538,10 @@ index 4359651d2..95efc565e 100644
 +        onPage: (index) => page.value = index,
 +      ),
 +  );
++  // 先 push：只有 install 之后路由才有 animation，之前取 route.animation! 会空指针，
++  // 结果就是整个函数抛错、页面根本打不开（并被防重入锁死）。
++  try {
++  final pushed = navigator.push(route);
 +  // 按钮和图片同一个淡入节奏：不会先冒出来、再被黑幕盖一下。
 +  final chromeFade = CurvedAnimation(parent: route.animation!, curve: Curves.easeOutCubic);
 +  final entry = OverlayEntry(
@@ -27560,7 +27564,7 @@ index 4359651d2..95efc565e 100644
    );
 +  chrome = entry;
 +  overlay.insert(entry);
-+  return navigator.push(route).whenComplete(() {
++  return pushed.whenComplete(() {
 +    removeChrome();
 +    page.dispose();
 +    _galleryOpen = false;
@@ -27577,6 +27581,11 @@ index 4359651d2..95efc565e 100644
 +      ),
 +    );
 +  });
++  } catch (_) {
++    // 任何一步抛错都要把闸门放开，否则以后点图片永远打不开。
++    _galleryOpen = false;
++    rethrow;
++  }
  }
  
  class _ImageViewer extends StatefulWidget {
@@ -27655,7 +27664,7 @@ index 4359651d2..95efc565e 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +664,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +673,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27667,7 +27676,7 @@ index 4359651d2..95efc565e 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,6 +677,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,6 +686,8 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27676,7 +27685,7 @@ index 4359651d2..95efc565e 100644
              errorBuilder: (_, _, _) => _placeholder(index, failed: true),
            ),
          );
-@@ -556,10 +692,6 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -556,10 +701,6 @@ class _ImageViewerState extends State<_ImageViewer> {
  
    @override
    Widget build(BuildContext context) {
@@ -27687,7 +27696,7 @@ index 4359651d2..95efc565e 100644
      // Its own (see-through) Scaffold keeps save notices above the dark veil.
      return Theme(
        data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
-@@ -573,56 +705,23 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -573,56 +714,23 @@ class _ImageViewerState extends State<_ImageViewer> {
            child: Stack(
              children: [
                Positioned.fill(
@@ -27755,7 +27764,7 @@ index 4359651d2..95efc565e 100644
                  ),
                ),
              ],
-@@ -632,3 +731,70 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -632,3 +740,70 @@ class _ImageViewerState extends State<_ImageViewer> {
      );
    }
  }
