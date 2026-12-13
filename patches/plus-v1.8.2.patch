@@ -31094,7 +31094,7 @@ index de7b7e6..4124208 100644
          ),
          SettingsSection(
 diff --git a/app/lib/ui/shell/page_frame.dart b/app/lib/ui/shell/page_frame.dart
-index 4a8dbcb..d97b2d9 100644
+index 4a8dbcb..d52c473 100644
 --- a/app/lib/ui/shell/page_frame.dart
 +++ b/app/lib/ui/shell/page_frame.dart
 @@ -211,7 +211,7 @@ class _AppPageState extends State<AppPage> {
@@ -31179,22 +31179,23 @@ index 4a8dbcb..d97b2d9 100644
    final double size;
  
    /// The glyph in it; smaller buttons in a page's own chrome shrink it.
-@@ -373,7 +382,20 @@ class GlassIconButton extends StatelessWidget {
+@@ -373,7 +382,21 @@ class GlassIconButton extends StatelessWidget {
      final enabled = onPressed != null;
      Widget button = SizedBox.square(
        dimension: size,
 -      child: GlassSurface(
 +      child: plain
 +          // 玻璃的材质与描边都在，只是不采样背景：不会因为首帧采样而跳一下。
-+          ? GlassSurface(
-+              tier: tier,
-+              circle: true,
-+              grouped: grouped,
-+              blur: false,
-+              onTap: onPressed,
-+              child: Center(
-+                child: glyph ??
-+                    Icon(icon, size: iconSize, color: enabled ? scheme.onSurface : DshColors.of(context).textDisabled),
++          ? Material(
++              color: const Color(0x99000000),
++              shape: CircleBorder(side: BorderSide(color: Colors.white.withValues(alpha: 0.28))),
++              clipBehavior: Clip.antiAlias,
++              child: InkWell(
++                onTap: onPressed,
++                child: Center(
++                  child: glyph ??
++                      Icon(icon, size: iconSize, color: enabled ? Colors.white : Colors.white38),
++                ),
 +              ),
 +            )
 +          : GlassSurface(
