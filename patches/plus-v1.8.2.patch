@@ -27561,7 +27561,7 @@ index 4f71bd6..02ce3e2 100644
      );
    }
 diff --git a/app/lib/ui/chat/widgets/image_gallery.dart b/app/lib/ui/chat/widgets/image_gallery.dart
-index 1d1537a..7eafb5f 100644
+index 1d1537a..8a85efc 100644
 --- a/app/lib/ui/chat/widgets/image_gallery.dart
 +++ b/app/lib/ui/chat/widgets/image_gallery.dart
 @@ -66,7 +66,9 @@ class _ImagePagerState extends State<ImagePager> {
@@ -27575,7 +27575,7 @@ index 1d1537a..7eafb5f 100644
        onTap: widget.onTap,
        tapWhenZoomed: widget.tapWhenZoomed,
        onLongPress: widget.onLongPress == null ? null : () => widget.onLongPress!(index),
-@@ -103,7 +105,18 @@ class ZoomableImage extends StatefulWidget {
+@@ -103,7 +105,19 @@ class ZoomableImage extends StatefulWidget {
    State<ZoomableImage> createState() => _ZoomableImageState();
  }
  
@@ -27586,7 +27586,8 @@ index 1d1537a..7eafb5f 100644
 +    vsync: this,
 +    duration: const Duration(milliseconds: 260),
 +  );
-+  Animation<double> _zoomCurve = CurvedAnimation(parent: _zoomAnim, curve: Curves.easeOutCubic);
++  late final Animation<double> _zoomCurve =
++      CurvedAnimation(parent: _zoomAnim, curve: Curves.easeOutCubic);
 +  double _fromScale = 1;
 +  Offset _fromOffset = Offset.zero;
 +  double _toScale = 1;
@@ -27595,7 +27596,7 @@ index 1d1537a..7eafb5f 100644
    double _scale = 1;
    Offset _offset = Offset.zero;
    double _startScale = 1;
-@@ -137,7 +150,38 @@ class _ZoomableImageState extends State<ZoomableImage> {
+@@ -137,7 +151,38 @@ class _ZoomableImageState extends State<ZoomableImage> {
  
    void _toggleZoom() {
      final scale = _zoomed ? 1.0 : ZoomableImage.doubleTapScale;
