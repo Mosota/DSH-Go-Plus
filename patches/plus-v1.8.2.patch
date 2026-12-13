@@ -27470,7 +27470,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..09cb66c3b 100644
+index 4359651d2..e76745cc0 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -27479,7 +27479,7 @@ index 4359651d2..09cb66c3b 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,38 +475,168 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,30 +475,115 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27535,7 +27535,6 @@ index 4359651d2..09cb66c3b 100644
 +        images: List.unmodifiable(images),
 +        initialPage: firstIndex,
 +        firstProvider: firstProvider,
-+        entry: animation,
 +        onPage: (index) => page.value = index,
 +      ),
 +  );
@@ -27543,22 +27542,17 @@ index 4359651d2..09cb66c3b 100644
 +  // 结果就是整个函数抛错、页面根本打不开（并被防重入锁死）。
 +  try {
 +  final pushed = navigator.push(route);
-+  // 按钮和图片同一个淡入节奏：不会先冒出来、再被黑幕盖一下。
-+  final chromeFade = CurvedAnimation(parent: route.animation!, curve: Curves.easeOutCubic);
 +  final entry = OverlayEntry(
 +    builder: (ctx) => Positioned(
 +      top: _galleryTopInset + 6,
 +      left: 12,
 +      right: 12,
-+      child: FadeTransition(
-+        opacity: chromeFade,
-+        // 不让文件名被当作可选中文本：那会在它下面画双横线（也就是你说的黄色双横线）。
-+        child: SelectionContainer.disabled(
-+          child: _GalleryChrome(
++      // 不让文件名被当作可选中文本：那会在它下面画双横线（也就是你说的黄色双横线）。
++      child: SelectionContainer.disabled(
++        child: _GalleryChrome(
 +          page: page,
 +          images: images,
 +          onClose: () => navigator.maybePop(),
-+          ),
 +        ),
        ),
      ),
@@ -27595,7 +27589,6 @@ index 4359651d2..09cb66c3b 100644
 +    required this.images,
 +    required this.initialPage,
 +    this.firstProvider,
-+    this.entry,
 +    this.onPage,
 +  });
  
@@ -27605,33 +27598,13 @@ index 4359651d2..09cb66c3b 100644
 +  /// 打开前已经解码好的首图：有它就不会先画缩略图或占位。
 +  final ImageProvider? firstProvider;
 +
-+  /// 路由动画：只作用于黑幕与图片。
-+  final Animation<double>? entry;
-+
 +  /// 页号变了告诉外面（顶部按钮在 Overlay 上，由它自己显示）。
 +  final ValueChanged<int>? onPage;
 +
    @override
    State<_ImageViewer> createState() => _ImageViewerState();
  }
- 
-+/// 黑幕与图片跟着路由动画（非线性淡入），返回时黑幕立刻撤掉。
-+class _Veiled extends StatelessWidget {
-+  const _Veiled({required this.entry, required this.child});
-+
-+  final Animation<double>? entry;
-+  final Widget child;
-+
-+  @override
-+  Widget build(BuildContext context) {
-+    final animation = entry;
-+    if (animation == null) return child;
-+    final fade = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-+    return FadeTransition(opacity: fade, child: child);
-+  }
-+}
-+
- class _ImageViewerState extends State<_ImageViewer> {
+@@ -505,6 +592,25 @@ class _ImageViewerState extends State<_ImageViewer> {
    late int _page = widget.initialPage;
    final _loads = <int, Future<ImageProvider>>{};
  
@@ -27657,7 +27630,7 @@ index 4359651d2..09cb66c3b 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +665,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +639,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27669,7 +27642,7 @@ index 4359651d2..09cb66c3b 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,6 +678,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,6 +652,8 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27678,7 +27651,7 @@ index 4359651d2..09cb66c3b 100644
              errorBuilder: (_, _, _) => _placeholder(index, failed: true),
            ),
          );
-@@ -556,15 +693,11 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -556,15 +667,11 @@ class _ImageViewerState extends State<_ImageViewer> {
  
    @override
    Widget build(BuildContext context) {
@@ -27695,14 +27668,7 @@ index 4359651d2..09cb66c3b 100644
          body: AnnotatedRegion<SystemUiOverlayStyle>(
            value: SystemUiOverlayStyle.light.copyWith(
              statusBarColor: Colors.transparent,
-@@ -573,56 +706,23 @@ class _ImageViewerState extends State<_ImageViewer> {
-           child: Stack(
-             children: [
-               Positioned.fill(
--                child: ImagePager(
-+                child: _Veiled(
-+                  entry: widget.entry,
-+                  child: ImagePager(
+@@ -577,58 +684,89 @@ class _ImageViewerState extends State<_ImageViewer> {
                    itemCount: widget.images.length,
                    initialPage: widget.initialPage,
                    itemBuilder: _picture,
@@ -27718,55 +27684,19 @@ index 4359651d2..09cb66c3b 100644
                    onTap: () => Navigator.of(context).maybePop(),
                    onLongPress: _menu,
                  ),
--              ),
+               ),
 -              Positioned(
 -                top: padding.top + 6,
 -                left: 12,
 -                right: 12,
 -                child: Row(
--                  children: [
--                    GlassIconButton(
--                      icon: AppIcons.close,
--                      tooltip: l10n.commonClose,
--                      grouped: false,
--                      onPressed: () => Navigator.of(context).maybePop(),
--                    ),
--                    const SizedBox(width: 12),
--                    Expanded(
--                      child: Column(
--                        mainAxisSize: MainAxisSize.min,
--                        children: [
--                          if (widget.images.length > 1)
--                            Text(
--                              '${index + 1} / ${widget.images.length}',
--                              key: const ValueKey('attachment-gallery-page'),
--                              style: const TextStyle(color: Colors.white, fontSize: 14),
--                            ),
--                          if (name.isNotEmpty)
--                            Text(
--                              name,
--                              maxLines: 1,
--                              overflow: TextOverflow.ellipsis,
--                              style: const TextStyle(color: Colors.white70, fontSize: 12),
--                            ),
--                        ],
--                      ),
--                    ),
--                    const SizedBox(width: 12),
--                    GallerySaveButton(
--                      key: ValueKey(index),
--                      load: () => _bytes(index),
--                      name: name.isEmpty ? null : name,
--                      grouped: false,
--                    ),
--                  ],
-                 ),
-               ),
-             ],
-@@ -632,3 +732,70 @@ class _ImageViewerState extends State<_ImageViewer> {
-     );
-   }
- }
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
 +
 +/// 顶部按钮条：挂在 Overlay 上，跟页面重建无关，所以不会"消失一下再出现"。
 +class _GalleryChrome extends StatelessWidget {
@@ -27799,7 +27729,32 @@ index 4359651d2..09cb66c3b 100644
 +                padding: const EdgeInsets.symmetric(horizontal: 4),
 +                child: Column(
 +                  mainAxisSize: MainAxisSize.min,
-+                  children: [
+                   children: [
+-                    GlassIconButton(
+-                      icon: AppIcons.close,
+-                      tooltip: l10n.commonClose,
+-                      grouped: false,
+-                      onPressed: () => Navigator.of(context).maybePop(),
+-                    ),
+-                    const SizedBox(width: 12),
+-                    Expanded(
+-                      child: Column(
+-                        mainAxisSize: MainAxisSize.min,
+-                        children: [
+-                          if (widget.images.length > 1)
+-                            Text(
+-                              '${index + 1} / ${widget.images.length}',
+-                              key: const ValueKey('attachment-gallery-page'),
+-                              style: const TextStyle(color: Colors.white, fontSize: 14),
+-                            ),
+-                          if (name.isNotEmpty)
+-                            Text(
+-                              name,
+-                              maxLines: 1,
+-                              overflow: TextOverflow.ellipsis,
+-                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+-                            ),
+-                        ],
 +                    if (images.length > 1)
 +                      Text(
 +                        '${index + 1} / ${images.length}',
@@ -27814,10 +27769,22 @@ index 4359651d2..09cb66c3b 100644
 +                        textAlign: TextAlign.center,
 +                        overflow: TextOverflow.ellipsis,
 +                        style: const TextStyle(color: Colors.white70, fontSize: 12),
-+                      ),
-+                  ],
-+                ),
-+              ),
+                       ),
+-                    ),
+-                    const SizedBox(width: 12),
+-                    GallerySaveButton(
+-                      key: ValueKey(index),
+-                      load: () => _bytes(index),
+-                      name: name.isEmpty ? null : name,
+-                      grouped: false,
+-                    ),
+                   ],
+                 ),
+               ),
+-            ],
+-          ),
+-        ),
+-      ),
 +            ),
 +            const SizedBox(width: 12),
 +            GallerySaveButton(
@@ -27831,9 +27798,9 @@ index 4359651d2..09cb66c3b 100644
 +          ],
 +        );
 +      },
-+    );
-+  }
-+}
+     );
+   }
+ }
 diff --git a/app/lib/ui/chat/widgets/image_actions.dart b/app/lib/ui/chat/widgets/image_actions.dart
 index 4f71bd6e8..02ce3e2d5 100644
 --- a/app/lib/ui/chat/widgets/image_actions.dart
