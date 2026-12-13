@@ -27833,7 +27833,7 @@ index 4f71bd6e8..02ce3e2d5 100644
      );
    }
 diff --git a/app/lib/ui/chat/widgets/image_gallery.dart b/app/lib/ui/chat/widgets/image_gallery.dart
-index 1d1537a05..3f6ec8281 100644
+index 1d1537a05..7eafb5f08 100644
 --- a/app/lib/ui/chat/widgets/image_gallery.dart
 +++ b/app/lib/ui/chat/widgets/image_gallery.dart
 @@ -66,7 +66,9 @@ class _ImagePagerState extends State<ImagePager> {
@@ -27847,6 +27847,66 @@ index 1d1537a05..3f6ec8281 100644
        onTap: widget.onTap,
        tapWhenZoomed: widget.tapWhenZoomed,
        onLongPress: widget.onLongPress == null ? null : () => widget.onLongPress!(index),
+@@ -103,7 +105,18 @@ class ZoomableImage extends StatefulWidget {
+   State<ZoomableImage> createState() => _ZoomableImageState();
+ }
+ 
+-class _ZoomableImageState extends State<ZoomableImage> {
++class _ZoomableImageState extends State<ZoomableImage> with SingleTickerProviderStateMixin {
++  /// 双击放大/缩小的过渡：非线性（easeOutCubic），不是"啪"一下跳到目标。
++  late final AnimationController _zoomAnim = AnimationController(
++    vsync: this,
++    duration: const Duration(milliseconds: 260),
++  );
++  Animation<double> _zoomCurve = CurvedAnimation(parent: _zoomAnim, curve: Curves.easeOutCubic);
++  double _fromScale = 1;
++  Offset _fromOffset = Offset.zero;
++  double _toScale = 1;
++  Offset _toOffset = Offset.zero;
++
+   double _scale = 1;
+   Offset _offset = Offset.zero;
+   double _startScale = 1;
+@@ -137,7 +150,38 @@ class _ZoomableImageState extends State<ZoomableImage> {
+ 
+   void _toggleZoom() {
+     final scale = _zoomed ? 1.0 : ZoomableImage.doubleTapScale;
+-    _setTransform(scale, _zoomed ? Offset.zero : _doubleTap * (1 - scale));
++    final offset = _zoomed ? Offset.zero : _doubleTap * (1 - scale);
++    _fromScale = _scale;
++    _fromOffset = _offset;
++    _toScale = scale;
++    _toOffset = offset;
++    _zoomAnim
++      ..stop()
++      ..value = 0
++      ..forward();
++  }
++
++  void _onZoomTick() {
++    final t = _zoomCurve.value;
++    _setTransform(
++      _fromScale + (_toScale - _fromScale) * t,
++      Offset(
++        _fromOffset.dx + (_toOffset.dx - _fromOffset.dx) * t,
++        _fromOffset.dy + (_toOffset.dy - _fromOffset.dy) * t,
++      ),
++    );
++  }
++
++  @override
++  void initState() {
++    super.initState();
++    _zoomAnim.addListener(_onZoomTick);
++  }
++
++  @override
++  void dispose() {
++    _zoomAnim.dispose();
++    super.dispose();
+   }
+ 
+   @override
 diff --git a/app/lib/ui/chat/widgets/message_time.dart b/app/lib/ui/chat/widgets/message_time.dart
 new file mode 100644
 index 000000000..88234c2df
