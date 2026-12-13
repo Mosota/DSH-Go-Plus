@@ -27470,7 +27470,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..e76745cc0 100644
+index 4359651d2..caad773bc 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -27479,7 +27479,7 @@ index 4359651d2..e76745cc0 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,30 +475,115 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,38 +475,173 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27497,8 +27497,6 @@ index 4359651d2..e76745cc0 100644
    FocusManager.instance.primaryFocus?.unfocus();
 -  return Navigator.of(context).push(
 -    PageRouteBuilder<void>(
--      opaque: false,
--      barrierColor: Colors.black.withValues(alpha: 0.92),
 +  // 先把首图解码好，并把同一个 provider 交给查看器：第一帧就是全尺寸图，
 +  // 既不会先显示缩略图（那就是"闪一下"），也不会出现空占位。
 +  final firstIndex = initialPage.clamp(0, images.length - 1);
@@ -27524,7 +27522,8 @@ index 4359651d2..e76745cc0 100644
 +    chrome = null;
 +  }
 +  final route = PageRouteBuilder<void>(
-+      opaque: true,
+       opaque: false,
+-      barrierColor: Colors.black.withValues(alpha: 0.92),
 +      // 不设 barrierColor：它会在第一帧就刷一层黑，那就是"黑一下"的来源。
        transitionDuration: AppMotion.of(context, AppMotion.standard),
        reverseTransitionDuration: AppMotion.of(context, AppMotion.quick),
@@ -27536,23 +27535,28 @@ index 4359651d2..e76745cc0 100644
 +        initialPage: firstIndex,
 +        firstProvider: firstProvider,
 +        onPage: (index) => page.value = index,
++        entry: animation,
 +      ),
 +  );
 +  // 先 push：只有 install 之后路由才有 animation，之前取 route.animation! 会空指针，
 +  // 结果就是整个函数抛错、页面根本打不开（并被防重入锁死）。
 +  try {
 +  final pushed = navigator.push(route);
++  final chromeFade = CurvedAnimation(parent: route.animation!, curve: Curves.easeOutCubic);
 +  final entry = OverlayEntry(
 +    builder: (ctx) => Positioned(
 +      top: _galleryTopInset + 6,
 +      left: 12,
 +      right: 12,
-+      // 不让文件名被当作可选中文本：那会在它下面画双横线（也就是你说的黄色双横线）。
-+      child: SelectionContainer.disabled(
-+        child: _GalleryChrome(
++      child: FadeTransition(
++        opacity: chromeFade,
++        // 不让文件名被当作可选中文本：那会在它下面画双横线（也就是你说的黄色双横线）。
++        child: SelectionContainer.disabled(
++          child: _GalleryChrome(
 +          page: page,
 +          images: images,
 +          onClose: () => navigator.maybePop(),
++          ),
 +        ),
        ),
      ),
@@ -27590,6 +27594,7 @@ index 4359651d2..e76745cc0 100644
 +    required this.initialPage,
 +    this.firstProvider,
 +    this.onPage,
++    this.entry,
 +  });
  
    final List<ViewerImage> images;
@@ -27601,10 +27606,36 @@ index 4359651d2..e76745cc0 100644
 +  /// 页号变了告诉外面（顶部按钮在 Overlay 上，由它自己显示）。
 +  final ValueChanged<int>? onPage;
 +
++  /// 路由动画：只用来让黑幕渐暗，图片本身不动（Hero 负责飞）。
++  final Animation<double>? entry;
++
    @override
    State<_ImageViewer> createState() => _ImageViewerState();
  }
-@@ -505,6 +592,25 @@ class _ImageViewerState extends State<_ImageViewer> {
+ 
++/// 黑幕：随路由动画渐暗（非线性），图片本身交给 Hero 飞，所以这里只画背景。
++class _Veil extends StatelessWidget {
++  const _Veil({required this.entry, required this.child});
++
++  final Animation<double>? entry;
++  final Widget child;
++
++  @override
++  Widget build(BuildContext context) {
++    final animation = entry;
++    if (animation == null) return ColoredBox(color: Colors.black.withValues(alpha: 0.92), child: child);
++    final fade = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
++    return AnimatedBuilder(
++      animation: fade,
++      builder: (context, _) => ColoredBox(
++        color: Colors.black.withValues(alpha: 0.92 * fade.value),
++        child: child,
++      ),
++    );
++  }
++}
++
+ class _ImageViewerState extends State<_ImageViewer> {
    late int _page = widget.initialPage;
    final _loads = <int, Future<ImageProvider>>{};
  
@@ -27630,7 +27661,7 @@ index 4359651d2..e76745cc0 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +639,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +670,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27642,7 +27673,7 @@ index 4359651d2..e76745cc0 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,6 +652,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,6 +683,8 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27651,7 +27682,7 @@ index 4359651d2..e76745cc0 100644
              errorBuilder: (_, _, _) => _placeholder(index, failed: true),
            ),
          );
-@@ -556,15 +667,11 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -556,10 +698,6 @@ class _ImageViewerState extends State<_ImageViewer> {
  
    @override
    Widget build(BuildContext context) {
@@ -27662,13 +27693,14 @@ index 4359651d2..e76745cc0 100644
      // Its own (see-through) Scaffold keeps save notices above the dark veil.
      return Theme(
        data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
-       child: Scaffold(
--        backgroundColor: Colors.transparent,
-+        backgroundColor: Colors.black,
-         body: AnnotatedRegion<SystemUiOverlayStyle>(
-           value: SystemUiOverlayStyle.light.copyWith(
-             statusBarColor: Colors.transparent,
-@@ -577,58 +684,89 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -573,62 +711,96 @@ class _ImageViewerState extends State<_ImageViewer> {
+           child: Stack(
+             children: [
+               Positioned.fill(
+-                child: ImagePager(
++                child: _Veil(
++                  entry: widget.entry,
++                  child: ImagePager(
                    itemCount: widget.images.length,
                    initialPage: widget.initialPage,
                    itemBuilder: _picture,
@@ -27683,6 +27715,7 @@ index 4359651d2..e76745cc0 100644
 +                  },
                    onTap: () => Navigator.of(context).maybePop(),
                    onLongPress: _menu,
++                  ),
                  ),
                ),
 -              Positioned(
