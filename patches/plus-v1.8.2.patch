@@ -27470,7 +27470,7 @@ index 000000000..10207b8ea
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651d2..6c5d4b0c1 100644
+index 4359651d2..daaafc955 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -27479,16 +27479,24 @@ index 4359651d2..6c5d4b0c1 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,38 +475,149 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,38 +475,164 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
 -Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images, {int initialPage = 0}) {
++bool _galleryOpen = false;
++
++/// 顶部按钮的落位：第一次拿到非零状态栏高度后就固定，避免首帧 insets 为 0 时先画在上边再跳下来。
++double _galleryTopInset = 0;
++
 +Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images, {int initialPage = 0}) async {
    if (images.isEmpty) return Future.value();
++  // 同一个手势可能触发两个入口（缩略图 + 外层点击）：只允许一个查看器，避免 push 两次。
++  if (_galleryOpen) return;
    // Returning from a picture must not restore the composer's hidden keyboard.
    FocusManager.instance.primaryFocus?.unfocus();
 -  return Navigator.of(context).push(
+-    PageRouteBuilder<void>(
 +  // 先把首图解码好，并把同一个 provider 交给查看器：第一帧就是全尺寸图，
 +  // 既不会先显示缩略图（那就是"闪一下"），也不会出现空占位。
 +  final firstIndex = initialPage.clamp(0, images.length - 1);
@@ -27501,7 +27509,10 @@ index 4359651d2..6c5d4b0c1 100644
 +    // 解码失败：查看器里显示失败占位。
 +  }
 +  if (!context.mounted) return;
++  if (_galleryOpen) return;
++  _galleryOpen = true;
 +  // 顶部按钮挂在 Overlay 上：它们不属于路由页面，页面重建/动画都不会让它们消失。
++  if (_galleryTopInset == 0) _galleryTopInset = MediaQuery.paddingOf(context).top;
 +  final page = ValueNotifier<int>(firstIndex);
 +  final navigator = Navigator.of(context);
 +  final overlay = Overlay.of(context);
@@ -27510,22 +27521,7 @@ index 4359651d2..6c5d4b0c1 100644
 +    chrome?.remove();
 +    chrome = null;
 +  }
-+  final entry = OverlayEntry(
-+    builder: (ctx) => Positioned(
-+      top: MediaQuery.paddingOf(ctx).top + 6,
-+      left: 12,
-+      right: 12,
-+      child: _GalleryChrome(
-+        page: page,
-+        images: images,
-+        onClose: () => navigator.maybePop(),
-+      ),
-+    ),
-+  );
-+  chrome = entry;
-+  overlay.insert(entry);
-+  return navigator.push(
-     PageRouteBuilder<void>(
++  final route = PageRouteBuilder<void>(
        opaque: false,
 -      barrierColor: Colors.black.withValues(alpha: 0.92),
 +      // 不设 barrierColor：它会在第一帧就刷一层黑，那就是"黑一下"的来源。
@@ -27540,12 +27536,31 @@ index 4359651d2..6c5d4b0c1 100644
 +        firstProvider: firstProvider,
 +        entry: animation,
 +        onPage: (index) => page.value = index,
++      ),
++  );
++  // 按钮和图片同一个淡入节奏：不会先冒出来、再被黑幕盖一下。
++  final chromeFade = CurvedAnimation(parent: route.animation!, curve: Curves.easeOutCubic);
++  final entry = OverlayEntry(
++    builder: (ctx) => Positioned(
++      top: _galleryTopInset + 6,
++      left: 12,
++      right: 12,
++      child: FadeTransition(
++        opacity: chromeFade,
++        child: _GalleryChrome(
++          page: page,
++          images: images,
++          onClose: () => navigator.maybePop(),
++        ),
        ),
      ),
--  );
-+  ).whenComplete(() {
+   );
++  chrome = entry;
++  overlay.insert(entry);
++  return navigator.push(route).whenComplete(() {
 +    removeChrome();
 +    page.dispose();
++    _galleryOpen = false;
 +    if (!context.mounted) return;
 +    // 看图页把状态栏/导航栏设成透明+浅色图标；返回后按 App 主题还回去，
 +    // 否则系统栏会留一圈黑边。
@@ -27637,7 +27652,7 @@ index 4359651d2..6c5d4b0c1 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +646,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +661,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27649,7 +27664,7 @@ index 4359651d2..6c5d4b0c1 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,6 +659,8 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,6 +674,8 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27658,7 +27673,7 @@ index 4359651d2..6c5d4b0c1 100644
              errorBuilder: (_, _, _) => _placeholder(index, failed: true),
            ),
          );
-@@ -556,10 +674,6 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -556,10 +689,6 @@ class _ImageViewerState extends State<_ImageViewer> {
  
    @override
    Widget build(BuildContext context) {
@@ -27669,7 +27684,7 @@ index 4359651d2..6c5d4b0c1 100644
      // Its own (see-through) Scaffold keeps save notices above the dark veil.
      return Theme(
        data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
-@@ -573,56 +687,23 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -573,56 +702,23 @@ class _ImageViewerState extends State<_ImageViewer> {
            child: Stack(
              children: [
                Positioned.fill(
@@ -27737,7 +27752,7 @@ index 4359651d2..6c5d4b0c1 100644
                  ),
                ),
              ],
-@@ -632,3 +713,63 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -632,3 +728,63 @@ class _ImageViewerState extends State<_ImageViewer> {
      );
    }
  }
@@ -31269,7 +31284,7 @@ index de7b7e6a2..4124208d7 100644
          ),
          SettingsSection(
 diff --git a/app/lib/ui/shell/page_frame.dart b/app/lib/ui/shell/page_frame.dart
-index 4a8dbcb39..beb61abba 100644
+index 4a8dbcb39..d97b2d9db 100644
 --- a/app/lib/ui/shell/page_frame.dart
 +++ b/app/lib/ui/shell/page_frame.dart
 @@ -211,7 +211,7 @@ class _AppPageState extends State<AppPage> {
@@ -31360,16 +31375,16 @@ index 4a8dbcb39..beb61abba 100644
        dimension: size,
 -      child: GlassSurface(
 +      child: plain
-+          ? Material(
-+              color: Colors.black.withValues(alpha: 0.45),
-+              shape: const CircleBorder(),
-+              clipBehavior: Clip.antiAlias,
-+              child: InkWell(
-+                onTap: onPressed,
-+                child: Center(
-+                  child: glyph ??
-+                      Icon(icon, size: iconSize, color: enabled ? Colors.white : Colors.white38),
-+                ),
++          // 玻璃的材质与描边都在，只是不采样背景：不会因为首帧采样而跳一下。
++          ? GlassSurface(
++              tier: tier,
++              circle: true,
++              grouped: grouped,
++              blur: false,
++              onTap: onPressed,
++              child: Center(
++                child: glyph ??
++                    Icon(icon, size: iconSize, color: enabled ? scheme.onSurface : DshColors.of(context).textDisabled),
 +              ),
 +            )
 +          : GlassSurface(
