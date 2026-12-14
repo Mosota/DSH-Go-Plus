@@ -392,7 +392,7 @@ index 909b5ba..4005f38 100644
  
      companion object {
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
-index 0ad377c..76b2d34 100644
+index 0ad377c..75bcdae 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 @@ -31,12 +31,14 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
@@ -422,7 +422,7 @@ index 0ad377c..76b2d34 100644
  import io.github.ccch1mneyyy.dsh_app.runtime.DshService
  import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
  import java.io.File
-@@ -265,14 +268,37 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -265,14 +268,35 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          })
      internal val operatorBridge = PhoneOperatorBridge(SystemClock::elapsedRealtime, trace.processId)
      private val flutterPrefs = app.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
@@ -441,10 +441,8 @@ index 0ad377c..76b2d34 100644
 +    }
 +
 +    private val server = McpServer(toolsWithIdentities(), { name, args, _ ->
-+        val internal = if (name == PhoneToolCatalog.ROOT_TOOL || name == PhoneToolCatalog.SHELL_TOOL) {
-+            PhoneToolCatalog.SHELL
-+        } else name
-+        sessions.run(sessions.admit(null), internal, args)
++        // 不在这里把 root/shell 归一成同一个名字：下游要靠原始名字决定执行 uid。
++        sessions.run(sessions.admit(null), name, args)
 +    }, SERVER_VERSION,
          diagnostics = { args, caller -> trace.call(null, caller, DiagnosticsTool.NAME, SystemClock.elapsedRealtime()) {
              RuntimeController.get(app).diagnosticsTool.call(args, caller)
@@ -462,19 +460,42 @@ index 0ad377c..76b2d34 100644
      }, { end ->
          try {
              operatorBridge.endRun(end.sessionId, end.runId)
-@@ -297,6 +323,11 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -296,7 +320,34 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+         }
      }
  
++    /** 通道能不能给出 uid 0：root 通道直接算，Sui/Shizuku 要实测一次 `su 0 -c id -u`。 */
++    @Volatile private var rootProbe: Pair<Long, Boolean>? = null
++
++    private fun canExecuteAsRoot(): Boolean {
++        val now = SystemClock.elapsedRealtime()
++        rootProbe?.let { (at, ok) -> if (now - at < 30_000L) return ok }
++        val ok = if (channelModeName() == "root") {
++            true
++        } else {
++            val r = runCatching { background.exec("id -u", 4_000, null, 0) }.getOrNull()
++            (r?.get("stdout") as? String)?.trim() == "0"
++        }
++        rootProbe = now to ok
++        return ok
++    }
++
      private fun unavailableTool(name: String): ToolOutput? {
 +        if (name == PhoneToolCatalog.DHIZUKU && (!dhizukuMode() || !dhizukuAllowed())) {
 +            return ToolOutput("Dhizuku 通道没启用，或没允许模型执行 Dhizuku 命令；到「特权通道与工具 › Dhizuku（设备所有者）」里开启。", isError = true)
 +        }
-+        // root / shell 两条工具始终列出来：把不匹配的那条藏起来会让模型以为"没有 root 工具"。
-+        // 身份不对时在调用结果里说明，而不是让它消失。
++        // root / shell 两条工具始终列出来（藏起来会让模型以为没有 root 工具）；
++        // 但 root 工具要先确认这条通道真能给 uid 0，否则调用会直接说明原因。
++        if (name == PhoneToolCatalog.ROOT_TOOL && !canExecuteAsRoot()) {
++            return ToolOutput(
++                "当前特权通道只提供 shell(uid 2000)，root 工具用不了：把通道换成 root，或在 Sui 里给 root 授权后重试。",
++                isError = true,
++            )
++        }
          if (name != PhoneToolCatalog.TASK) return null
          val selection = try { flutterPrefs.getString(OPERATOR_MODEL_KEY, null) } catch (_: ClassCastException) { null }
          return if (PhoneToolCatalog.hasOperatorModel(selection)) null else PhoneOperatorBridge.unavailable()
-@@ -469,7 +500,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -469,7 +520,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          PhoneRegistry.controlListener = this
          PhoneRegistry.unlocks = { policies().unlocks }
          // Never enter registry from a BackgroundControl callback's ownership monitor.
@@ -491,7 +512,7 @@ index 0ad377c..76b2d34 100644
          background.onPreviewChanged = { main.post { preview.refresh() } }
          background.localOcrAllowed = { target ->
              isEnabled() && !isLocked() && target.packageName != app.packageName &&
-@@ -487,6 +526,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -487,6 +546,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                  }
              })
          }
@@ -506,7 +527,7 @@ index 0ad377c..76b2d34 100644
          // The app's start: a force stop took the accessibility service out of the settings.
          cleanupIo.execute { taskJournal.load(); emitStatus() }
          ticker.execute {
-@@ -499,6 +546,112 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -499,6 +566,112 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      fun isEnabled(): Boolean = switchedOn(app)
  
@@ -619,7 +640,7 @@ index 0ad377c..76b2d34 100644
      /** Off stops control tasks after any in-flight keeper settings write; diagnostics keeps its transport.
       * On needs an engine restart (the UI does it); the rebind gap never holds this switch.
       */
-@@ -1003,6 +1156,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1003,6 +1176,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      fun appDetailsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
  
@@ -648,7 +669,7 @@ index 0ad377c..76b2d34 100644
      /** Debug probe only. The worker builds values; only the successful caller may persist them. */
      internal fun collectNavigationMaterial(driver: io.github.ccch1mneyyy.dsh_app.phone.a11y.MainScreenDriver,
                                            seq: Int, publish: (ByteArray) -> Unit) {
-@@ -1136,8 +1311,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1136,8 +1331,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      /** Called only on ticker: complete sampling and revision assignment cannot interleave. */
      private fun captureStatus(): Map<String, Any?> {
@@ -677,7 +698,7 @@ index 0ad377c..76b2d34 100644
              "bridgeListening" to bridge.listening,
              "a11y" to linkedMapOf("enabled" to a11yEnabledInSettings(), "serviceConnected" to (PhoneRegistry.mainDriver != null)),
              "overlay" to (PhoneRegistry.overlayGate != null),
-@@ -1400,8 +1595,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1400,8 +1615,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? {
          if (screen != PhoneScreen.BACKGROUND) return null
@@ -688,7 +709,7 @@ index 0ad377c..76b2d34 100644
      }
  
      override fun a11yState(): A11yState = when {
-@@ -1413,11 +1608,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1413,11 +1628,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      override fun backgroundUnavailable(): String {
          val reason = (backgroundStatus()["reason"] as? String)?.let { "（$it）" } ?: ""
          // l10n:keep agent stop reason
@@ -703,10 +724,10 @@ index 0ad377c..76b2d34 100644
 +     * exists), but are gated by their own switch so opening phone control does not silently hand
 +     * the model a shell. Returning null keeps the tool's answer honest.
 +     */
-+    override fun privilegedExec(cmd: String, timeoutMs: Int?, cwd: String?): Map<String, Any?>? {
++    override fun privilegedExec(cmd: String, timeoutMs: Int?, cwd: String?, asUid: Int?): Map<String, Any?>? {
 +        if (!shellAllowed()) return null
 +        if (privilegedChannelOff()) return null
-+        return background.exec(cmd, timeoutMs, cwd)
++        return background.exec(cmd, timeoutMs, cwd, asUid)
 +    }
 +
 +    override fun dhizukuCommand(cmd: String, timeoutMs: Int?, cwd: String?): Map<String, Any?>? =
@@ -732,7 +753,7 @@ index 0ad377c..76b2d34 100644
      override fun androidShell(): PhoneShellExecutor = PhoneShellExecutor { ownerId, command, timeoutMs, live, confirm ->
          shell.execute(ownerId, command, timeoutMs, live, confirm)
      }
-@@ -1455,6 +1681,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1455,6 +1701,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          internal val keeperSwitchLock = Any()
          private const val K_POLICIES = "policies"
          private const val K_TCP_FALLBACK = "tcpFallback"
@@ -753,10 +774,10 @@ index 0ad377c..76b2d34 100644
          private const val NOTIFY_FIX_ID = 4099
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
-index 326d397..3dd68f4 100644
+index 326d397..8517d77 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
-@@ -1,3246 +1,3517 @@
+@@ -1,3246 +1,3520 @@
 -package io.github.ccch1mneyyy.dsh_app.phone
 -
 -import io.github.ccch1mneyyy.dsh_app.phone.background.Reasons
@@ -4051,7 +4072,7 @@ index 326d397..3dd68f4 100644
 +     */
 +    fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? = null
 +    /** #153: run a command through the privileged channel; null while it is not usable. */
-+    fun privilegedExec(cmd: String, timeoutMs: Int?, cwd: String?): Map<String, Any?>? = null
++    fun privilegedExec(cmd: String, timeoutMs: Int?, cwd: String?, asUid: Int? = null): Map<String, Any?>? = null
 +    /** #153: one-shot device facts; null while the privileged channel is not usable. */
 +    fun privilegedDump(): Map<String, Any?>? = null
 +
@@ -4907,7 +4928,10 @@ index 326d397..3dd68f4 100644
 +                )
 +            }
 +        }
-+        val result = env.privilegedExec(cmd, a.int("timeout_ms"), a.str("cwd"))
++        // 身份要真的分开：root 工具要 uid 0，shell 工具要 uid 2000。
++        // 通道是 root 时，shell 工具必须显式降到 2000，否则两条工具跑出来都是 root。
++        val wantUid = if (rawName == PhoneToolCatalog.SHELL_TOOL) 2000 else null
++        val result = env.privilegedExec(cmd, a.int("timeout_ms"), a.str("cwd"), wantUid)
 +            ?: return Out(env.backgroundUnavailable(), error = true, summary = "shell", decision = "unavailable")
 +        if (result["ok"] != true) {
 +            val reason = result["reason"] as? String
@@ -8032,7 +8056,7 @@ index 4cba061..95a041e 100644
          image.setImageBitmap(bitmap)
          image.visibility = if (bitmap == null) View.GONE else View.VISIBLE
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/BackgroundControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/BackgroundControl.kt
-index 083f50e..ed81fad 100644
+index 083f50e..acbe6c6 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/BackgroundControl.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/BackgroundControl.kt
 @@ -8,6 +8,7 @@ import android.os.Build
@@ -8280,7 +8304,7 @@ index 083f50e..ed81fad 100644
       * uses the same starter, else one opened for this and closed after. Blocks (an adb connect can
       * take seconds). Retains this attempt before closing any temporary channel.
       */
-@@ -605,6 +690,193 @@ class BackgroundControl private constructor(context: Context) {
+@@ -605,6 +690,194 @@ class BackgroundControl private constructor(context: Context) {
  
      fun requestShizukuPermission(then: () -> Unit): Boolean = shizuku.requestPermission(then)
  
@@ -8341,7 +8365,7 @@ index 083f50e..ed81fad 100644
 +    }
 +
 +    /** #153: run one command through the privileged channel (used by the `shell` tool). */
-+    fun exec(cmd: String, timeoutMs: Int?, cwd: String?): Map<String, Any?> {
++    fun exec(cmd: String, timeoutMs: Int?, cwd: String?, asUid: Int? = null): Map<String, Any?> {
 +        val ch = activeChannel() ?: return mapOf(
 +            "ok" to false,
 +            "backend" to backendName(),
@@ -8352,6 +8376,7 @@ index 083f50e..ed81fad 100644
 +            putString(Proto.CMD, cmd)
 +            if (timeoutMs != null) putInt(Proto.TIMEOUT_MS, timeoutMs)
 +            if (cwd != null) putString(Proto.CWD, cwd)
++            if (asUid != null) putInt(Proto.AS_UID, asUid)
 +        }
 +        val response = runCatching { ch.execute(request) }.getOrNull()
 +            ?: return mapOf(
@@ -8474,7 +8499,7 @@ index 083f50e..ed81fad 100644
      /** Read-only diagnostics: only the already selected live link; never starts a transport or gate. */
      fun collectSystemIme(mayStart: () -> Boolean): Map<String, Any?> {
          val evidence = io.github.ccch1mneyyy.dsh_app.diagnostics.SystemImeEvidence
-@@ -654,7 +926,7 @@ class BackgroundControl private constructor(context: Context) {
+@@ -654,7 +927,7 @@ class BackgroundControl private constructor(context: Context) {
      /** Sessions calls this outside registry/Tasks/worker locks, before acquiring BG leases. */
      internal fun prepareForTask(owner: PhoneTasks.Owner, currentOwner: () -> Boolean): String? {
          if (!currentOwner()) return AppStrings.get(app, R.string.background_selection_cancelled)
@@ -8483,7 +8508,7 @@ index 083f50e..ed81fad 100644
          synchronized(this) {
              // Reuse does not create a slot or replace a peer. Other WSS users must not revoke it.
              if (taskResource.find(owner) != null) return null
-@@ -856,7 +1128,7 @@ class BackgroundControl private constructor(context: Context) {
+@@ -856,7 +1129,7 @@ class BackgroundControl private constructor(context: Context) {
                      if (!allowed() || taskResource.occupied || selfCheckBorrow != null ||
                          transportUsers != 1 || restoring?.isDone == false || selectionChange != null) return null
                      if (!selectingResource) {
@@ -8492,7 +8517,7 @@ index 083f50e..ed81fad 100644
                          ownsSelection = true
                      }
                      // Otherwise the explicit settings caller owns the same existing reservation.
-@@ -882,7 +1154,7 @@ class BackgroundControl private constructor(context: Context) {
+@@ -882,7 +1155,7 @@ class BackgroundControl private constructor(context: Context) {
                  }
              }
          } finally {
@@ -8501,7 +8526,7 @@ index 083f50e..ed81fad 100644
              if (previewChanged) onPreviewChanged()
              if (!transportReserved) endTransportUse()
              if (ownsSelection) notifyChanged()
-@@ -958,7 +1230,6 @@ class BackgroundControl private constructor(context: Context) {
+@@ -958,7 +1231,6 @@ class BackgroundControl private constructor(context: Context) {
      internal fun changeKeep(selected: String, enabled: Boolean): Pair<PrivilegedKeepState.Ticket?, String?> {
          val failure = when {
              enabled && !androidOk() -> "unsupportedAndroid"
@@ -8509,7 +8534,7 @@ index 083f50e..ed81fad 100644
              else -> null
          }
          if (failure != null) return null to failure
-@@ -975,7 +1246,7 @@ class BackgroundControl private constructor(context: Context) {
+@@ -975,7 +1247,7 @@ class BackgroundControl private constructor(context: Context) {
      }
  
      /** A previously disabled phone must not revive an old persisted keep on the next process start. */
@@ -8518,7 +8543,7 @@ index 083f50e..ed81fad 100644
  
      internal fun clearKeepForMode(requested: String): PrivilegedKeepState.Ticket? {
          cancelUnwantedPending()
-@@ -1018,7 +1289,7 @@ class BackgroundControl private constructor(context: Context) {
+@@ -1018,7 +1290,7 @@ class BackgroundControl private constructor(context: Context) {
  
      /** Foreground/start/BOOT hook; existing explicit keep consent only. */
      fun restoreKeptChannel(): Future<PrivilegedChannel?>? {
@@ -8527,7 +8552,7 @@ index 083f50e..ed81fad 100644
          updateKeepListeners()
          synchronized(this) {
              synchronized(keepGuard) {
-@@ -1184,10 +1455,29 @@ class BackgroundControl private constructor(context: Context) {
+@@ -1184,10 +1456,29 @@ class BackgroundControl private constructor(context: Context) {
          /** UserHandle.PER_USER_RANGE: a uid's user is uid / this. */
          private const val PER_USER_RANGE = 100_000
  
@@ -8738,10 +8763,10 @@ index c5f906b..94fb656 100644
              // l10n:keep model screen format and matchers
              append(" · ").append(if (portrait) "竖屏" else "横屏")
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
-index 9116b16..2179397 100644
+index 9116b16..90b4e30 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
-@@ -1,2859 +1,3137 @@
+@@ -1,2859 +1,3143 @@
 -// SPDX-FileCopyrightText: 2026 CikeSeven
 -// SPDX-License-Identifier: MIT
 -// See THIRD_PARTY_NOTICES.md.
@@ -11933,8 +11958,14 @@ index 9116b16..2179397 100644
 +        if (cmd.isBlank()) throw Fault("invalidArguments")
 +        val timeoutMs = request.getInt(Proto.TIMEOUT_MS, DEFAULT_EXEC_TIMEOUT_MS).coerceIn(1_000, MAX_EXEC_TIMEOUT_MS)
 +        val cwd = request.getString(Proto.CWD)?.takeIf { it.startsWith("/") }
++        // root 通道下跑 shell 工具要真降权：同一个通道进程是 root，只有 su <uid> 能换身份。
++        val asUid = request.getInt(Proto.AS_UID, -1)
++        val argv = when {
++            asUid < 0 || asUid == android.os.Process.myUid() -> listOf("/system/bin/sh", "-c", cmd)
++            else -> listOf("/system/bin/su", asUid.toString(), "-c", cmd)
++        }
 +        val process = try {
-+            ProcessBuilder(listOf("/system/bin/sh", "-c", cmd))
++            ProcessBuilder(argv)
 +                .apply { if (cwd != null && File(cwd).isDirectory) directory(File(cwd)) }
 +                .redirectErrorStream(false)
 +                .start()
@@ -14767,7 +14798,7 @@ index d9881bf..7b50dc2 100644
      /** A screen-off keeps root's idle process: tasks never run su, Shizuku/Sui and ADB reopen by themselves. */
      fun closesOnInterrupt(starter: String): Boolean = starter != "root"
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedProtocol.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedProtocol.kt
-index 2a8a5c0..5ac86d2 100644
+index 2a8a5c0..1a98bc7 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedProtocol.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedProtocol.kt
 @@ -96,6 +96,23 @@ object Proto {
@@ -14794,13 +14825,16 @@ index 2a8a5c0..5ac86d2 100644
      // ops
      const val OP_PREVIEW = "preview"
      const val PREVIEW_VERSION = "previewVersion"
-@@ -195,7 +212,29 @@ object Proto {
+@@ -195,7 +212,32 @@ object Proto {
      const val USER = "user"
      const val APP_PACKAGE = BuildConfig.APPLICATION_ID
  
 +    // ---- #153: the same privileged channel, opened to the model -----------------
 +    /** Run one command as the channel's uid (shell): [CMD], [TIMEOUT_MS], [CWD]. */
 +    const val OP_EXEC = "exec"
++
++    /** 以指定 uid 执行（root 通道下跑 shell 工具时用它降权到 2000）。 */
++    const val AS_UID = "asUid"
 +
 +    /** One-shot device picture: build, display, storage, battery, network, package count. */
 +    const val OP_DUMP = "dump"
@@ -14824,7 +14858,7 @@ index 2a8a5c0..5ac86d2 100644
      /** Gate only, with INJECT_OK false: the failing injection's [ERROR] code. Older cores omit it. */
      const val INJECT_ERROR = "injectError"
      /** With [ERROR] deviceUnavailable: the failing step's exception type, never its message. Older cores omit it. */
-@@ -311,32 +350,32 @@ object Reasons {
+@@ -311,32 +353,32 @@ object Reasons {
          // l10n:keep agent background protocol
          "viewportUnsupported" -> "当前特权端不支持横屏视口，请更新或重新连接后重试；未打开应用"
          // l10n:keep agent background protocol
@@ -14867,7 +14901,7 @@ index 2a8a5c0..5ac86d2 100644
          // l10n:keep agent target identity
          "targetIdentityUnsupported" -> "当前后台服务不支持目标应用身份核验，请更新并重新连接；未派发新的启动请求"
          // l10n:keep agent target identity
-@@ -344,15 +383,15 @@ object Reasons {
+@@ -344,15 +386,15 @@ object Reasons {
          // l10n:keep agent target identity
          "targetIdentityUnavailable" -> "无法确认目标应用身份，已停止后续操作。先重新打开应用或结束任务；先前动作是否完成需核对，不要自动重试"
          // l10n:keep agent target identity
@@ -14886,7 +14920,7 @@ index 2a8a5c0..5ac86d2 100644
          // l10n:keep native target receipt
          "targetMatchRefused" -> "目标已改变，这次没有执行；看新屏幕再选。"
          // l10n:keep native target receipt
-@@ -360,51 +399,51 @@ object Reasons {
+@@ -360,51 +402,51 @@ object Reasons {
          // l10n:keep native target receipt
          "dispatchTargetUnverified" -> "后台通道未返回目标核对结果，无法确认这次动作；请更新并重新连接后观察，不要自动重复动作。"
          // l10n:keep privileged protocol
