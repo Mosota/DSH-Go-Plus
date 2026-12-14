@@ -22830,7 +22830,7 @@ index 8581685..03454a2 100644
  enum PhoneBlocker {
    /// The native module didn't answer: 未就绪.
 diff --git a/app/lib/state/settings_state.dart b/app/lib/state/settings_state.dart
-index b1b73a1..da0bf45 100644
+index b1b73a1..deb33ae 100644
 --- a/app/lib/state/settings_state.dart
 +++ b/app/lib/state/settings_state.dart
 @@ -1,3 +1,4 @@
@@ -22963,7 +22963,7 @@ index b1b73a1..da0bf45 100644
        customProviderIds: creds.providerIds,
        companionLightModel: prefs?.getString(_companionLightModelKey) ?? const AppSettings().companionLightModel,
        loaded: true,
-@@ -294,6 +325,27 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -294,6 +325,26 @@ class SettingsController extends Notifier<AppSettings> {
      state = state.copyWith(phoneStorage: value);
    }
  
@@ -22987,11 +22987,10 @@ index b1b73a1..da0bf45 100644
 +  }
 +
 +
-+>>>>>>> /root/Workspace/w192/app/lib/state/settings_state.dart
    Future<void> setChatTextScale(double value) async {
      if (!ChatTextSize.isValidScale(value)) return;
      if (!state.loaded) await _loaded;
-@@ -322,12 +374,6 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -322,12 +373,6 @@ class SettingsController extends Notifier<AppSettings> {
      state = state.copyWith(visualReplies: value);
    }
  
