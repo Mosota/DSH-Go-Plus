@@ -8762,10 +8762,10 @@ index c5f906b..94fb656 100644
              // l10n:keep model screen format and matchers
              append(" · ").append(if (portrait) "竖屏" else "横屏")
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
-index 9b27f0b..873bcbf 100644
+index 9b27f0b..9719ad4 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
-@@ -1,2859 +1,2944 @@
+@@ -1,2859 +1,3034 @@
 -// SPDX-FileCopyrightText: 2026 CikeSeven
 -// SPDX-License-Identifier: MIT
 -// See THIRD_PARTY_NOTICES.md.
@@ -11999,6 +11999,96 @@ index 9b27f0b..873bcbf 100644
 +        }
 +        response.putString(Proto.STDOUT, facts.entries.joinToString("\n") { "${it.key}: ${it.value}" })
 +        response.putInt(Proto.RC, 0)
++    }
++
++    /** Reads [stream] into [into] whole; true only when [MAX_OUTPUT_CHARS] was reached. */
++    private fun drain(stream: java.io.InputStream, into: StringBuilder): Boolean {
++        var capped = false
++        try {
++            stream.bufferedReader().use { reader ->
++                val buffer = CharArray(8192)
++                while (true) {
++                    val n = reader.read(buffer)
++                    if (n <= 0) break
++                    var room = 0
++                    synchronized(into) {
++                        room = MAX_OUTPUT_CHARS - into.length
++                        if (room > 0) into.append(buffer, 0, minOf(n, room))
++                    }
++                    // Past the OOM guard: stop reading rather than grow without a limit.
++                    if (room <= 0) {
++                        capped = true
++                        break
++                    }
++                }
++            }
++        } catch (_: Throwable) {
++            // A closed stream after destroyForcibly() is expected.
++        }
++        return capped
++    }
++
++    /**
++     * [Proto.STDOUT] / [Proto.STDERR], whole. Over [SPILL_CHARS] the text goes to a file and the
++     * reply carries 「输出过大，已写入 <path>」: a Bundle that held it would be refused by Binder
++     * (TransactionTooLarge), and cutting it would drop words the command did produce.
++     */
++    private fun putOutput(response: Bundle, out: StringBuilder, err: StringBuilder, capped: Boolean) {
++        val total = out.length + err.length
++        if (total <= SPILL_CHARS) {
++            response.putString(Proto.STDOUT, if (capped) out.toString() + CAPPED_NOTE else out.toString())
++            response.putString(Proto.STDERR, err.toString())
++            return
++        }
++        val file = runCatching { spill(out, err) }.getOrNull()
++        if (file != null) {
++            response.putString(Proto.STDOUT, "输出过大，已写入 ${file.absolutePath}" + (if (capped) CAPPED_NOTE else ""))
++            response.putString(Proto.STDERR, "")
++            return
++        }
++        // Nowhere to write it: keep what fits and say exactly what was left out.
++        response.putString(Proto.STDOUT, out.take(KEEP_CHARS).toString() + "\n…输出过长（$total 字符），没有可写的临时目录，其余内容未能保留")
++        response.putString(Proto.STDERR, "")
++    }
++
++    /**
++     * The whole output in one stamped file under `shell-out/`, or null when this process may not
++     * write anywhere. The engine runs as shell (or root), not as the app, so the app's own cache is
++     * usually closed to it; the shell uid's temp then holds the file, and a later `shell` call reads
++     * it back under the same uid.
++     */
++    private fun spill(out: StringBuilder, err: StringBuilder): File? {
++        val dir = spillDir() ?: return null
++        val name = "shell-" + SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date()) + ".txt"
++        val file = File(dir, name)
++        file.bufferedWriter(Charsets.UTF_8).use { w ->
++            w.write(out.toString())
++            if (err.isNotEmpty()) {
++                w.write("\n[stderr]\n")
++                w.write(err.toString())
++            }
++        }
++        prune(dir)
++        return file
++    }
++
++    /** The first place this process can write: the app's cache, the shell uid's temp, the JVM's. */
++    private fun spillDir(): File? {
++        val candidates = ArrayList<File>(3)
++        runCatching { context.cacheDir?.let { candidates.add(File(it, "shell-out")) } }
++        candidates.add(File("/data/local/tmp", "dsh-shell-out"))
++        candidates.add(File(System.getProperty("java.io.tmpdir") ?: "/data/local/tmp", "shell-out"))
++        return candidates.firstOrNull { dir ->
++            runCatching { (dir.isDirectory || dir.mkdirs()) && dir.canWrite() }.getOrDefault(false)
++        }
++    }
++
++    /** Yesterday's spills go: the output is read once, not kept as a log of every command. */
++    private fun prune(dir: File) {
++        val now = System.currentTimeMillis()
++        runCatching {
++            dir.listFiles()?.forEach { if (now - it.lastModified() > SPILL_KEEP_MS) it.delete() }
++        }
 +    }
 +
 +    private fun shellLine(cmd: String, timeoutMs: Int): String {
