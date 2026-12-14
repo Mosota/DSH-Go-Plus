@@ -27255,7 +27255,7 @@ index 0000000..10207b8
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651..37b5fc1 100644
+index 4359651..5e3ab23 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,6 @@
@@ -27427,7 +27427,7 @@ index 4359651..37b5fc1 100644
 +    if (a == null) return child;
 +    return SlideTransition(
 +      position: Tween<Offset>(begin: const Offset(0, 0.08), end: Offset.zero).animate(a),
-+      child: ScaleTransition(scale: Tween<double>(begin: 0.55, end: 1).animate(a), child: child),
++      child: ScaleTransition(scale: Tween<double>(begin: 0, end: 1).animate(a), child: child),
 +    );
 +  }
 +}
