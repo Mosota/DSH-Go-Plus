@@ -31676,6 +31676,21 @@ index 0373f3a..9c2ee2e 100644
        ),
      ),
    );
+diff --git a/app/lib/update/update_config.dart b/app/lib/update/update_config.dart
+index bae404a..2697343 100644
+--- a/app/lib/update/update_config.dart
++++ b/app/lib/update/update_config.dart
+@@ -18,8 +18,8 @@
+ ///   replaces the public GitHub accelerator list (empty string = none).
+ library;
+ 
+-/// GitHub repository the releases live in.
+-const updateRepo = 'ccch1mneyyy/dsh-go';
++/// GitHub repository the releases live in（我们的发布仓库，不再看上游官方仓库）。
++const updateRepo = 'Mosota/DSH-Go-Plus';
+ 
+ /// `releases/latest` of the REST API: tag, notes, assets with sizes and
+ /// SHA-256 digests. Unauthenticated: 60 requests per hour per IP.
 diff --git a/app/pubspec.yaml b/app/pubspec.yaml
 index d9ffe08..1ab4227 100644
 --- a/app/pubspec.yaml
