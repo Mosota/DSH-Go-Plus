@@ -23843,7 +23843,7 @@ index 0000000..10207b8
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index a0215fd..91eefa7 100644
+index a0215fd..38e9582 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,6 @@
@@ -23853,7 +23853,7 @@ index a0215fd..91eefa7 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -516,38 +519,169 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -516,38 +519,184 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -23958,6 +23958,24 @@ index a0215fd..91eefa7 100644
 +  }
 +}
 +
++/// 进入/返回：整页从 0.55 放大到 1 并轻微上移，返回时反播；不画黑底。
++class _Veil extends StatelessWidget {
++  const _Veil({required this.entry, required this.child});
++
++  final Animation<double>? entry;
++  final Widget child;
++
++  @override
++  Widget build(BuildContext context) {
++    final a = entry;
++    if (a == null) return child;
++    return SlideTransition(
++      position: Tween<Offset>(begin: const Offset(0, 0.08), end: Offset.zero).animate(a),
++      child: ScaleTransition(scale: Tween<double>(begin: 0.55, end: 1).animate(a), child: child),
++    );
++  }
++}
++
 +/// 看图路由：把 route 的 animation 套上 easeOutCubic，Hero 飞行也一起带上曲线。
 +class _GalleryRoute extends PageRouteBuilder<void> {
 +  _GalleryRoute({
@@ -23997,9 +24015,6 @@ index a0215fd..91eefa7 100644
 +  /// 路由动画（已带曲线）：只用来驱动缩放/位移。
 +  final Animation<double>? entry;
 +
-+  /// 路由动画：只让黑幕渐显/渐隐。
-+  final Animation<double>? entry;
-+
    @override
    State<_ImageViewer> createState() => _ImageViewerState();
  }
@@ -24032,7 +24047,7 @@ index a0215fd..91eefa7 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -576,7 +710,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -576,7 +725,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -24044,7 +24059,7 @@ index a0215fd..91eefa7 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -586,92 +723,118 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -586,92 +738,118 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
