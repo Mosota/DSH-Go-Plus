@@ -23337,7 +23337,7 @@ index a012a5a..6213ea6 100644
    }
  
 diff --git a/app/lib/ui/chat/widgets/activity_strip.dart b/app/lib/ui/chat/widgets/activity_strip.dart
-index b8d8d39..ceba5aa 100644
+index b8d8d39..5b54b75 100644
 --- a/app/lib/ui/chat/widgets/activity_strip.dart
 +++ b/app/lib/ui/chat/widgets/activity_strip.dart
 @@ -1,6 +1,6 @@
@@ -23380,7 +23380,7 @@ index b8d8d39..ceba5aa 100644
          }
          _drive(shown != null);
          final strip = _last;
-@@ -139,11 +142,14 @@ class _ActivityStripSlotState extends ConsumerState<ActivityStripSlot> with Sing
+@@ -139,7 +142,8 @@ class _ActivityStripSlotState extends ConsumerState<ActivityStripSlot> with Sing
                      tokensPerSecond: () => pulse.tokensPerSecond,
                      onTap: shown == null ? null : widget.onTap,
                      todoProgress: widget.todoProgress,
@@ -23390,13 +23390,7 @@ index b8d8d39..ceba5aa 100644
                      operatingSystem: operatingSystem,
                    ),
                  ),
-               ),
-+                ),
-+              ),
-             ),
-           ),
-         );
-@@ -170,20 +176,20 @@ class ActivityStrip extends StatefulWidget {
+@@ -170,20 +174,20 @@ class ActivityStrip extends StatefulWidget {
  
    final RunActivity activity;
  
@@ -23420,7 +23414,7 @@ index b8d8d39..ceba5aa 100644
    final bool whale;
  
    /// 当前运行平台(`operatingSystemProvider`),用于混入对应平台的专属技巧。
-@@ -233,7 +239,10 @@ class _ActivityStripState extends State<ActivityStrip> {
+@@ -233,7 +237,10 @@ class _ActivityStripState extends State<ActivityStrip> {
          tier: GlassTier.chrome,
          stadium: true,
          // One backdrop sample with the deck's other bars (chat page).
@@ -23432,7 +23426,7 @@ index b8d8d39..ceba5aa 100644
          onTap: widget.onTap,
          onLongPress: _showStats,
          child: ConstrainedBox(
-@@ -243,8 +252,7 @@ class _ActivityStripState extends State<ActivityStrip> {
+@@ -243,8 +250,7 @@ class _ActivityStripState extends State<ActivityStrip> {
              duration: AppMotion.of(context, AppMotion.standard),
              curve: AppMotion.std,
              builder: (context, t, _) => Padding(
@@ -23442,7 +23436,7 @@ index b8d8d39..ceba5aa 100644
                padding: EdgeInsets.fromLTRB(14 - 5 * t, 6, 14, 6),
                child: Row(
                  children: [
-@@ -258,9 +266,9 @@ class _ActivityStripState extends State<ActivityStrip> {
+@@ -258,9 +264,9 @@ class _ActivityStripState extends State<ActivityStrip> {
                            child: Row(
                              mainAxisSize: MainAxisSize.min,
                              children: [
@@ -23454,7 +23448,7 @@ index b8d8d39..ceba5aa 100644
                                ),
                                const SizedBox(width: 6),
                              ],
-@@ -327,9 +335,8 @@ class _Line extends StatelessWidget {
+@@ -327,9 +333,8 @@ class _Line extends StatelessWidget {
      final dsh = DshColors.of(context);
      final a = activity;
  
@@ -23466,7 +23460,7 @@ index b8d8d39..ceba5aa 100644
      final secondary = colors.onSurfaceVariant;
      final body = theme.textTheme.bodySmall?.copyWith(height: 1.3);
      final spans = <TextSpan>[
-@@ -346,13 +353,6 @@ class _Line extends StatelessWidget {
+@@ -346,13 +351,6 @@ class _Line extends StatelessWidget {
                  ? AppType.mono(size: 12, color: secondary, height: 1.3)
                  : body?.copyWith(color: secondary),
            ),
