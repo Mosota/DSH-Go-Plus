@@ -27182,7 +27182,7 @@ index 0000000..10207b8
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651..9dcb620 100644
+index 4359651..bb11fc7 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,5 @@
@@ -27209,6 +27209,8 @@ index 4359651..9dcb620 100644
    FocusManager.instance.primaryFocus?.unfocus();
 -  return Navigator.of(context).push(
 -    PageRouteBuilder<void>(
+-      opaque: false,
+-      barrierColor: Colors.black.withValues(alpha: 0.92),
 +  // 先把首图解码好，并把同一个 provider 交给查看器：第一帧就是全尺寸图，
 +  // 既不会先显示缩略图（那就是"闪一下"），也不会出现空占位。
 +  final firstIndex = initialPage.clamp(0, images.length - 1);
@@ -27234,8 +27236,7 @@ index 4359651..9dcb620 100644
 +    chrome = null;
 +  }
 +  final route = PageRouteBuilder<void>(
-       opaque: false,
--      barrierColor: Colors.black.withValues(alpha: 0.92),
++      opaque: true,
 +      // 不设 barrierColor：它会在第一帧就刷一层黑，那就是"黑一下"的来源。
        transitionDuration: AppMotion.of(context, AppMotion.standard),
        reverseTransitionDuration: AppMotion.of(context, AppMotion.quick),
@@ -27387,7 +27388,7 @@ index 4359651..9dcb620 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,25 +685,26 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,28 +685,25 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27413,16 +27414,15 @@ index 4359651..9dcb620 100644
 -    final index = _page;
 -    final name = widget.images[index].name;
      // Its own (see-through) Scaffold keeps save notices above the dark veil.
--    return Theme(
-+    // 打开后的很短时间内不吃系统返回：点图那一下常落在系统侧边返回手势区
-+    // （ColorOS 右侧 ~84px），一触发返回，页面就只出现一两帧又没了。
-+    return PopScope(
-+      canPop: DateTime.now().difference(_openedAt) > const Duration(milliseconds: 500),
-+      child: Theme(
+     return Theme(
        data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
        child: Scaffold(
-         backgroundColor: Colors.transparent,
-@@ -573,62 +716,101 @@ class _ImageViewerState extends State<_ImageViewer> {
+-        backgroundColor: Colors.transparent,
++        backgroundColor: Colors.black,
+         body: AnnotatedRegion<SystemUiOverlayStyle>(
+           value: SystemUiOverlayStyle.light.copyWith(
+             statusBarColor: Colors.transparent,
+@@ -573,62 +712,92 @@ class _ImageViewerState extends State<_ImageViewer> {
            child: Stack(
              children: [
                Positioned.fill(
@@ -27459,7 +27459,6 @@ index 4359651..9dcb620 100644
 +            ],
 +          ),
 +        ),
-+      ),
 +      ),
 +    );
 +  }
@@ -27528,14 +27527,6 @@ index 4359651..9dcb620 100644
 +                        key: const ValueKey('attachment-gallery-page'),
 +                        textAlign: TextAlign.center,
 +                        style: const TextStyle(color: Colors.white, fontSize: 14),
-+                      ),
-+                    if (name.isNotEmpty)
-+                      Text(
-+                        name,
-+                        maxLines: 1,
-+                        textAlign: TextAlign.center,
-+                        overflow: TextOverflow.ellipsis,
-+                        style: const TextStyle(color: Colors.white70, fontSize: 12),
                        ),
 -                    ),
 -                    const SizedBox(width: 12),
