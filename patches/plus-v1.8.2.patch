@@ -27215,7 +27215,7 @@ index 0000000..10207b8
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651..b2004f3 100644
+index 4359651..032eb0f 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,6 @@
@@ -27225,7 +27225,7 @@ index 4359651..b2004f3 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,38 +476,178 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,38 +476,184 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27270,7 +27270,7 @@ index 4359651..b2004f3 100644
 +    chrome?.remove();
 +    chrome = null;
 +  }
-+  final route = PageRouteBuilder<void>(
++  final route = _GalleryRoute(
 +      opaque: true,
 +      // 不设 barrierColor：它会在第一帧就刷一层黑，那就是"黑一下"的来源。
 +      // 打开动画给足时间（几百毫秒），否则看不出速度变化。
@@ -27285,9 +27285,8 @@ index 4359651..b2004f3 100644
 +        firstProvider: firstProvider,
 +        onPage: (index) => page.value = index,
 +        entry: animation,
-       ),
--    ),
-   );
++      ),
++  );
 +  // 先 push：只有 install 之后路由才有 animation，之前取 route.animation! 会空指针，
 +  // 结果就是整个函数抛错、页面根本打不开（并被防重入锁死）。
 +  try {
@@ -27303,8 +27302,8 @@ index 4359651..b2004f3 100644
 +          images: images,
 +          onClose: () => navigator.maybePop(),
 +        ),
-+      ),
-+    ),
+       ),
+     ),
 +    );
 +  chrome = entry;
 +  overlay.insert(entry);
@@ -27330,6 +27329,23 @@ index 4359651..b2004f3 100644
 +    _galleryOpen = false;
 +    rethrow;
 +  }
++}
++
++/// 看图路由：把 route 的 animation 套上 easeOutCubic，缩放/位移带上曲线。
++class _GalleryRoute extends PageRouteBuilder<void> {
++  _GalleryRoute({
++    required super.pageBuilder,
++    super.transitionDuration,
++    super.reverseTransitionDuration,
++    super.opaque,
++  });
++
++  @override
++  Animation<double> createAnimation() => CurvedAnimation(
++    parent: super.createAnimation(),
++    curve: Curves.easeOutCubic,
++    reverseCurve: Curves.easeInCubic,
+   );
  }
  
  class _ImageViewer extends StatefulWidget {
@@ -27367,22 +27383,11 @@ index 4359651..b2004f3 100644
 +
 +  @override
 +  Widget build(BuildContext context) {
-+    final animation = entry;
-+    if (animation == null) return child;
-+    // 不做透明度渐变（那看起来就是线性的）：靠"放大 + 轻微上移"的运动本身，
-+    // 曲线用 easeOutQuint —— 起步快、收尾慢，看得出速度变化。
-+    final eased = CurvedAnimation(
-+      parent: animation,
-+      curve: Curves.easeOutCubic,
-+      reverseCurve: Curves.easeInCubic,
-+    );
++    final a = entry;
++    if (a == null) return child;
 +    return SlideTransition(
-+      position: Tween<Offset>(begin: const Offset(0, 0.08), end: Offset.zero).animate(eased),
-+      child: ScaleTransition(
-+        // 起点给得更小，放大过程才看得出来是"逐渐"而不是"一下子"。
-+        scale: Tween<double>(begin: 0.55, end: 1).animate(eased),
-+        child: child,
-+      ),
++      position: Tween<Offset>(begin: const Offset(0, 0.08), end: Offset.zero).animate(a),
++      child: ScaleTransition(scale: Tween<double>(begin: 0.55, end: 1).animate(a), child: child),
 +    );
 +  }
 +}
@@ -27415,7 +27420,7 @@ index 4359651..b2004f3 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +676,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +682,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27427,7 +27432,7 @@ index 4359651..b2004f3 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,92 +689,135 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,92 +695,134 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27478,7 +27483,6 @@ index 4359651..b2004f3 100644
 +            entry: widget.entry,
 +            child: Stack(
 +              children: [
-+                // 背景是这张图自己的模糊放大版：既不是黑底，也不会透出聊天页。
 +                Positioned.fill(
 +                  child: FutureBuilder<ImageProvider>(
 +                    future: _image(_page),
