@@ -774,10 +774,10 @@ index 0ad377c..75bcdae 100644
          private const val NOTIFY_FIX_ID = 4099
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
-index 326d397..8517d77 100644
+index 326d397..a14cde1 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt
-@@ -1,3246 +1,3520 @@
+@@ -1,3246 +1,3519 @@
 -package io.github.ccch1mneyyy.dsh_app.phone
 -
 -import io.github.ccch1mneyyy.dsh_app.phone.background.Reasons
@@ -4725,7 +4725,7 @@ index 326d397..8517d77 100644
 +            name == PhoneToolCatalog.DHIZUKU) {
 +            return try {
 +                when (name) {
-+                    PhoneToolCatalog.SHELL -> shell(a, scope)
++                    PhoneToolCatalog.SHELL -> shell(a, scope, wantUid = if (rawName == PhoneToolCatalog.SHELL_TOOL) 2000 else null)
 +                    PhoneToolCatalog.DHIZUKU -> dhizuku(a)
 +                    else -> device()
 +                }
@@ -4884,7 +4884,7 @@ index 326d397..8517d77 100644
 +        }
 +    }
 +
-+    private fun shell(a: Args, scope: SerialWorker.Scope): Out {
++    private fun shell(a: Args, scope: SerialWorker.Scope, wantUid: Int? = null): Out {
 +        val cmd = a.text("cmd")?.trim().orEmpty()
 +        // l10n:keep agent tool result
 +        if (cmd.isEmpty()) return Out("需要 cmd：要执行的命令。", error = true, summary = "shell", decision = "invalid")
@@ -4930,7 +4930,6 @@ index 326d397..8517d77 100644
 +        }
 +        // 身份要真的分开：root 工具要 uid 0，shell 工具要 uid 2000。
 +        // 通道是 root 时，shell 工具必须显式降到 2000，否则两条工具跑出来都是 root。
-+        val wantUid = if (rawName == PhoneToolCatalog.SHELL_TOOL) 2000 else null
 +        val result = env.privilegedExec(cmd, a.int("timeout_ms"), a.str("cwd"), wantUid)
 +            ?: return Out(env.backgroundUnavailable(), error = true, summary = "shell", decision = "unavailable")
 +        if (result["ok"] != true) {
