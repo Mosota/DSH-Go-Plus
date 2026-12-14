@@ -22830,10 +22830,15 @@ index 8581685..03454a2 100644
  enum PhoneBlocker {
    /// The native module didn't answer: 未就绪.
 diff --git a/app/lib/state/settings_state.dart b/app/lib/state/settings_state.dart
-index b1b73a1..648195a 100644
+index b1b73a1..da0bf45 100644
 --- a/app/lib/state/settings_state.dart
 +++ b/app/lib/state/settings_state.dart
-@@ -19,12 +19,17 @@ class AppSettings {
+@@ -1,3 +1,4 @@
++import 'dart:async';
+ import 'package:flutter/material.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+@@ -19,12 +20,17 @@ class AppSettings {
      this.autoApproveCommands = false,
      this.automaticDiagnostics = false,
      this.phoneStorage = false,
@@ -22852,7 +22857,7 @@ index b1b73a1..648195a 100644
      this.customProviderIds = const {},
      this.companionLightModel = 'deepseek-flash',
      this.loaded = false,
-@@ -49,10 +54,16 @@ class AppSettings {
+@@ -49,10 +55,16 @@ class AppSettings {
    /// Mount the phone's shared storage at /sdcard in the Linux environment.
    final bool phoneStorage;
  
@@ -22871,7 +22876,7 @@ index b1b73a1..648195a 100644
    /// Show the fixed suggestion cards on the native chat's start page.
    final bool chatSuggestions;
  
-@@ -64,6 +75,8 @@ class AppSettings {
+@@ -64,6 +76,8 @@ class AppSettings {
  
    /// A normally finished turn folds its thinking, tool calls and interim
    /// messages into one summary line above the answer (DSH Web's default).
@@ -22880,7 +22885,7 @@ index b1b73a1..648195a 100644
    final bool foldCompletedTurns;
  
    /// Tell the local DSH it may answer with ```dsh-ui views (charts, cards,
-@@ -93,12 +106,14 @@ class AppSettings {
+@@ -93,12 +107,14 @@ class AppSettings {
      bool? autoApproveCommands,
      bool? automaticDiagnostics,
      bool? phoneStorage,
@@ -22896,7 +22901,7 @@ index b1b73a1..648195a 100644
      Set<String>? customProviderIds,
      String? companionLightModel,
      bool? loaded,
-@@ -110,12 +125,14 @@ class AppSettings {
+@@ -110,12 +126,14 @@ class AppSettings {
      autoApproveCommands: autoApproveCommands ?? this.autoApproveCommands,
      automaticDiagnostics: automaticDiagnostics ?? this.automaticDiagnostics,
      phoneStorage: phoneStorage ?? this.phoneStorage,
@@ -22912,7 +22917,7 @@ index b1b73a1..648195a 100644
      customProviderIds: customProviderIds ?? this.customProviderIds,
      companionLightModel: companionLightModel ?? this.companionLightModel,
      loaded: loaded ?? this.loaded,
-@@ -138,11 +155,17 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -138,11 +156,17 @@ class SettingsController extends Notifier<AppSettings> {
    static const _autoApproveKey = 'auto_approve_commands';
    static const _automaticDiagnosticsKey = 'automatic_diagnostics';
    static const _phoneStorageKey = 'phone_storage';
@@ -22931,7 +22936,7 @@ index b1b73a1..648195a 100644
    static const _visualRepliesKey = 'visual_replies';
    static const _companionLightModelKey = 'companion_light_model';
    static const _secure = AppSecureStorage();
-@@ -198,6 +221,11 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -198,6 +222,11 @@ class SettingsController extends Notifier<AppSettings> {
      final creds = results[0]! as ({String apiKey, Set<String> providerIds});
      final prefs = results[1] as SharedPreferences?;
      final explicitAutoStart = prefs?.containsKey(_autoStartKey) ?? false;
@@ -22943,7 +22948,7 @@ index b1b73a1..648195a 100644
      final scale = prefs?.get(_chatTextScaleKey);
      state = AppSettings(
        apiKey: creds.apiKey,
-@@ -210,12 +238,14 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -210,12 +239,14 @@ class SettingsController extends Notifier<AppSettings> {
        autoApproveCommands: prefs?.getBool(_autoApproveKey) ?? false,
        automaticDiagnostics: prefs?.getBool(_automaticDiagnosticsKey) ?? false,
        phoneStorage: prefs?.getBool(_phoneStorageKey) ?? false,
@@ -22958,7 +22963,7 @@ index b1b73a1..648195a 100644
        customProviderIds: creds.providerIds,
        companionLightModel: prefs?.getString(_companionLightModelKey) ?? const AppSettings().companionLightModel,
        loaded: true,
-@@ -294,6 +324,27 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -294,6 +325,27 @@ class SettingsController extends Notifier<AppSettings> {
      state = state.copyWith(phoneStorage: value);
    }
  
@@ -22986,7 +22991,7 @@ index b1b73a1..648195a 100644
    Future<void> setChatTextScale(double value) async {
      if (!ChatTextSize.isValidScale(value)) return;
      if (!state.loaded) await _loaded;
-@@ -322,12 +373,6 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -322,12 +374,6 @@ class SettingsController extends Notifier<AppSettings> {
      state = state.copyWith(visualReplies: value);
    }
  
