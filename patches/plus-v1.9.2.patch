@@ -20077,6 +20077,19 @@ index 86f0352..e9b0586 100644
      'foldCompletedTurns': s.foldCompletedTurns,
      'visualReplies': s.visualReplies,
    };
+diff --git a/app/lib/l10n/app_zh.arb b/app/lib/l10n/app_zh.arb
+index 1d74017..13089da 100644
+--- a/app/lib/l10n/app_zh.arb
++++ b/app/lib/l10n/app_zh.arb
+@@ -9206,7 +9206,7 @@
+   "phoneLaunchFailureReason": "上次启动失败",
+   "phoneReturnCompatible": "切回兼容启动",
+   "phoneLaunchDirect": "直接启动",
+-  "phoneLaunchCompatible": "兼容启动",
++  "phoneLaunchCompatible": "兼容启动（proroot）",
+   "phoneDirectIncompatibleFiles": "插件文件待整理，暂用兼容启动",
+   "phoneDirectNotEnoughSpace": "空间不足，暂用兼容启动",
+   "phoneDirectMigrationFailed": "文件整理未完成，暂用兼容启动",
 diff --git a/app/lib/l10n/parts/a11y_restore_en.arb b/app/lib/l10n/parts/a11y_restore_en.arb
 index bfb35a0..6908a46 100644
 --- a/app/lib/l10n/parts/a11y_restore_en.arb
@@ -20612,6 +20625,19 @@ index 0f54347..e92e4f5 100644
    "phoneKeepRestoring": "正在重新连接",
    "phoneKeepWaiting": "等通道可用后再连",
    "phoneKeepWaitingService": "等所选服务运行后再连",
+diff --git a/app/lib/l10n/parts/phone_zh.arb b/app/lib/l10n/parts/phone_zh.arb
+index 1315efe..d90fb30 100644
+--- a/app/lib/l10n/parts/phone_zh.arb
++++ b/app/lib/l10n/parts/phone_zh.arb
+@@ -703,7 +703,7 @@
+   "phoneLaunchFailureReason": "上次启动失败",
+   "phoneReturnCompatible": "切回兼容启动",
+   "phoneLaunchDirect": "直接启动",
+-  "phoneLaunchCompatible": "兼容启动",
++  "phoneLaunchCompatible": "兼容启动（proroot）",
+   "phoneDirectIncompatibleFiles": "插件文件待整理，暂用兼容启动",
+   "phoneDirectNotEnoughSpace": "空间不足，暂用兼容启动",
+   "phoneDirectMigrationFailed": "文件整理未完成，暂用兼容启动",
 diff --git a/app/lib/l10n/parts/phoneauto_en.arb b/app/lib/l10n/parts/phoneauto_en.arb
 index 3de9b12..ff51c2e 100644
 --- a/app/lib/l10n/parts/phoneauto_en.arb
