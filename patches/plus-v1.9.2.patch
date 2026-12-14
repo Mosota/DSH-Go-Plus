@@ -8762,10 +8762,10 @@ index c5f906b..94fb656 100644
              // l10n:keep model screen format and matchers
              append(" · ").append(if (portrait) "竖屏" else "横屏")
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
-index 9b27f0b..6d1524f 100644
+index 9b27f0b..179a347 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/PrivilegedDisplayCore.kt
-@@ -1,2859 +1,3050 @@
+@@ -1,2859 +1,3054 @@
 -// SPDX-FileCopyrightText: 2026 CikeSeven
 -// SPDX-License-Identifier: MIT
 -// See THIRD_PARTY_NOTICES.md.
@@ -11694,6 +11694,9 @@ index 9b27f0b..6d1524f 100644
 +import java.lang.reflect.InvocationTargetException
 +import java.nio.ByteBuffer
 +import java.security.MessageDigest
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
 +import java.util.UUID
 +import java.util.concurrent.TimeUnit
 +import java.util.concurrent.atomic.AtomicBoolean
@@ -14631,6 +14634,7 @@ index 9b27f0b..6d1524f 100644
 +    }
 +
 +    companion object {
++        private const val SPILL_KEEP_MS = 24 * 60 * 60 * 1000L
 +        private const val DEFAULT_EXEC_TIMEOUT_MS = 30_000
 +        private const val MAX_EXEC_TIMEOUT_MS = 300_000
 +        private const val MAX_OUTPUT_CHARS = 4_000_000
