@@ -27255,7 +27255,7 @@ index 0000000..10207b8
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651..5e3ab23 100644
+index 4359651..df83c2e 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,6 @@
@@ -27265,17 +27265,51 @@ index 4359651..5e3ab23 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,38 +476,184 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -106,7 +109,7 @@ class ComposerTray extends StatelessWidget {
+                   size: const Size.square(56),
+                   heroTag: 'draft-${a.id}',
+                   image: MemoryImage(a.bytes),
+-                  onTap: () => openAttachmentGallery(context, gallery, initialPage: images.indexOf(a)),
++                  onTap: () => openAttachmentGallery(context, gallery, initialPage: images.indexOf(a), from: _rectOf(context)),
+                 )
+               : FileCard(name: a.name, bytes: a.size, height: 56, tinted: true);
+           final label = i < labels.length ? labels[i] : null;
+@@ -213,7 +216,7 @@ class SentAttachments extends StatelessWidget {
+           size: single ? null : const Size.square(88),
+           heroTag: 'draft-${draftImages[i].id}',
+           image: MemoryImage(draftImages[i].bytes),
+-          onTap: () => openAttachmentGallery(context, gallery, initialPage: i),
++          onTap: () => openAttachmentGallery(context, gallery, initialPage: i, from: _rectOf(context)),
+         ),
+       for (var i = 0; i < images.length; i++)
+         _SessionImage(sessionId: sessionId!, images: images, index: i, single: single),
+@@ -317,7 +320,7 @@ class _SessionImage extends ConsumerWidget {
+                 MemoryImage(await container.read(sessionImageProvider((sessionId, image)).future)),
+           ),
+       ];
+-      openAttachmentGallery(context, gallery, initialPage: index);
++      openAttachmentGallery(context, gallery, initialPage: index, from: _rectOf(context));
+     }
+ 
+     return switch (bytes) {
+@@ -473,38 +476,216 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
 -Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images, {int initialPage = 0}) {
 +bool _galleryOpen = false;
 +
++/// 取某个 widget 现在在屏幕上的位置：看图动画的起点/终点用它（从缩略图放大/缩回）。
++Rect? _rectOf(BuildContext context) {
++  final ro = context.findRenderObject();
++  if (ro is RenderBox && ro.hasSize) return ro.localToGlobal(Offset.zero) & ro.size;
++  return null;
++}
++
 +/// 顶部按钮的落位：第一次拿到非零状态栏高度后就固定，避免首帧 insets 为 0 时先画在上边再跳下来。
 +double _galleryTopInset = 0;
 +
-+Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images, {int initialPage = 0}) async {
++Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images, {int initialPage = 0, Rect? from}) async {
    if (images.isEmpty) return Future.value();
 +  // 同一个手势可能触发两个入口（缩略图 + 外层点击）：只允许一个查看器，避免 push 两次。
 +  if (_galleryOpen) return;
@@ -27325,6 +27359,7 @@ index 4359651..5e3ab23 100644
 +        firstProvider: firstProvider,
 +        onPage: (index) => page.value = index,
 +        entry: animation,
++        origin: from,
 +      ),
 +  );
 +  // 先 push：只有 install 之后路由才有 animation，之前取 route.animation! 会空指针，
@@ -27396,6 +27431,7 @@ index 4359651..5e3ab23 100644
 +    this.firstProvider,
 +    this.onPage,
 +    this.entry,
++    this.origin,
 +  });
  
    final List<ViewerImage> images;
@@ -27416,19 +27452,42 @@ index 4359651..5e3ab23 100644
  
 +/// 进入/退出：图片轻微放大 + 淡入（非线性），不画黑底。
 +class _Veil extends StatelessWidget {
-+  const _Veil({required this.entry, required this.child});
++  const _Veil({required this.entry, required this.child, this.origin});
 +
 +  final Animation<double>? entry;
 +  final Widget child;
++
++  /// 缩略图的位置：有它就从那里放大（返回缩回那里），没有就退化成中心放大。
++  final Rect? origin;
 +
 +  @override
 +  Widget build(BuildContext context) {
 +    final a = entry;
 +    if (a == null) return child;
-+    return SlideTransition(
-+      position: Tween<Offset>(begin: const Offset(0, 0.08), end: Offset.zero).animate(a),
-+      child: ScaleTransition(scale: Tween<double>(begin: 0, end: 1).animate(a), child: child),
-+    );
++    final from = origin;
++    if (from == null) {
++      return ScaleTransition(scale: Tween<double>(begin: 0, end: 1).animate(a), child: child);
++    }
++    return LayoutBuilder(builder: (context, constraints) {
++      final w = constraints.maxWidth;
++      final h = constraints.maxHeight;
++      final to = Rect.fromLTWH(0, 0, w, h);
++      return AnimatedBuilder(
++        animation: a,
++        child: child,
++        builder: (context, child) {
++          final r = Rect.lerp(from, to, a.value)!;
++          final scale = w == 0 ? 1.0 : r.width / w;
++          return Transform(
++            alignment: Alignment.topLeft,
++            transform: Matrix4.identity()
++              ..translate(r.left, r.top)
++              ..scale(scale),
++            child: SizedBox(width: w, height: h, child: child),
++          );
++        },
++      );
++    });
 +  }
 +}
 +
@@ -27460,7 +27519,7 @@ index 4359651..5e3ab23 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +682,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +714,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27472,7 +27531,7 @@ index 4359651..5e3ab23 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,86 +695,70 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,86 +727,71 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27575,6 +27634,7 @@ index 4359651..5e3ab23 100644
 +              Positioned.fill(
 +                child: _Veil(
 +                  entry: widget.entry,
++                  origin: widget.origin,
 +                  child: Padding(
 +                    // 顶部给按钮条让出位置：图片不再被 ✕ / 页码 / 下载压住。
 +                    padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 56),
@@ -27598,7 +27658,7 @@ index 4359651..5e3ab23 100644
                  ),
                ),
              ],
-@@ -632,3 +768,62 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -632,3 +801,62 @@ class _ImageViewerState extends State<_ImageViewer> {
      );
    }
  }
