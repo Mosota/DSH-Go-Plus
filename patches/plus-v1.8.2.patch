@@ -27182,7 +27182,7 @@ index 0000000..10207b8
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651..9f44175 100644
+index 4359651..3bdea79 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,6 @@
@@ -27192,7 +27192,7 @@ index 4359651..9f44175 100644
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,38 +476,175 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,38 +476,176 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27250,31 +27250,27 @@ index 4359651..9f44175 100644
 +        firstProvider: firstProvider,
 +        onPage: (index) => page.value = index,
 +        entry: animation,
-+      ),
-+  );
+       ),
+-    ),
+   );
 +  // 先 push：只有 install 之后路由才有 animation，之前取 route.animation! 会空指针，
 +  // 结果就是整个函数抛错、页面根本打不开（并被防重入锁死）。
 +  try {
 +  final pushed = navigator.push(route);
-+  final chromeFade = CurvedAnimation(parent: route.animation!, curve: Curves.easeOutCubic);
 +  final entry = OverlayEntry(
 +    builder: (ctx) => Positioned(
 +      top: _galleryTopInset + 6,
 +      left: 12,
 +      right: 12,
-+      child: FadeTransition(
-+        opacity: chromeFade,
-+        // 不让文件名被当作可选中文本：那会在它下面画双横线（也就是你说的黄色双横线）。
-+        child: SelectionContainer.disabled(
++      child: SelectionContainer.disabled(
 +          child: _GalleryChrome(
 +          page: page,
 +          images: images,
 +          onClose: () => navigator.maybePop(),
-+          ),
 +        ),
-       ),
-     ),
-   );
++      ),
++    ),
++    );
 +  chrome = entry;
 +  overlay.insert(entry);
 +  return pushed.whenComplete(() {
@@ -27338,11 +27334,17 @@ index 4359651..9f44175 100644
 +  Widget build(BuildContext context) {
 +    final animation = entry;
 +    if (animation == null) return child;
-+    final fade = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-+    return FadeTransition(
-+      opacity: fade,
++    // 不做透明度渐变（那看起来就是线性的）：靠"放大 + 轻微上移"的运动本身，
++    // 曲线用 easeOutQuint —— 起步快、收尾慢，看得出速度变化。
++    final eased = CurvedAnimation(
++      parent: animation,
++      curve: Curves.easeOutQuint,
++      reverseCurve: Curves.easeInCubic,
++    );
++    return SlideTransition(
++      position: Tween<Offset>(begin: const Offset(0, 0.05), end: Offset.zero).animate(eased),
 +      child: ScaleTransition(
-+        scale: Tween<double>(begin: 0.92, end: 1).animate(fade),
++        scale: Tween<double>(begin: 0.72, end: 1).animate(eased),
 +        child: child,
 +      ),
 +    );
@@ -27377,7 +27379,7 @@ index 4359651..9f44175 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +673,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +674,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27389,7 +27391,7 @@ index 4359651..9f44175 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,92 +686,135 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,92 +687,135 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27467,25 +27469,7 @@ index 4359651..9f44175 100644
 -                      tooltip: l10n.commonClose,
 -                      grouped: false,
 -                      onPressed: () => Navigator.of(context).maybePop(),
-+                Positioned.fill(
-+                  // 顶部给按钮条让出位置：图片不再被 ✕ / 页码 / 下载压住。
-+                  child: Padding(
-+                    padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 56),
-+                    child: ImagePager(
-+                      itemCount: widget.images.length,
-+                      initialPage: widget.initialPage,
-+                      itemBuilder: _picture,
-+                      onPageChanged: (page) {
-+                        // 首帧也会回调一次同一页：这时候 setState 会把顶部按钮整块重建，
-+                        // 看着就是"按钮又加载了一次"。
-+                        if (page == _page) return;
-+                        setState(() => _page = page);
-+                        widget.onPage?.call(page);
-+                        _prefetch(page);
-+                      },
-+                      onTap: () => Navigator.of(context).maybePop(),
-+                      onLongPress: _menu,
-                     ),
+-                    ),
 -                    const SizedBox(width: 12),
 -                    Expanded(
 -                      child: Column(
@@ -27513,7 +27497,25 @@ index 4359651..9f44175 100644
 -                      load: () => _bytes(index),
 -                      name: name.isEmpty ? null : name,
 -                      grouped: false,
--                    ),
++                Positioned.fill(
++                  // 顶部给按钮条让出位置：图片不再被 ✕ / 页码 / 下载压住。
++                  child: Padding(
++                    padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 56),
++                    child: ImagePager(
++                      itemCount: widget.images.length,
++                      initialPage: widget.initialPage,
++                      itemBuilder: _picture,
++                      onPageChanged: (page) {
++                        // 首帧也会回调一次同一页：这时候 setState 会把顶部按钮整块重建，
++                        // 看着就是"按钮又加载了一次"。
++                        if (page == _page) return;
++                        setState(() => _page = page);
++                        widget.onPage?.call(page);
++                        _prefetch(page);
++                      },
++                      onTap: () => Navigator.of(context).maybePop(),
++                      onLongPress: _menu,
+                     ),
 -                  ],
 +                  ),
                  ),
