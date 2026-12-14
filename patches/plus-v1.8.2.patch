@@ -27255,7 +27255,7 @@ index 0000000..10207b8
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651..df83c2e 100644
+index 4359651..dcdb41d 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,6 @@
@@ -27292,7 +27292,7 @@ index 4359651..df83c2e 100644
      }
  
      return switch (bytes) {
-@@ -473,38 +476,216 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,38 +476,219 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27446,6 +27446,9 @@ index 4359651..df83c2e 100644
 +  /// 路由动画：只让黑幕渐显/渐隐。
 +  final Animation<double>? entry;
 +
++  /// 缩略图在屏幕上的位置：进入从这里放大，返回缩回这里。
++  final Rect? origin;
++
    @override
    State<_ImageViewer> createState() => _ImageViewerState();
  }
@@ -27519,7 +27522,7 @@ index 4359651..df83c2e 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +714,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +717,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27531,7 +27534,7 @@ index 4359651..df83c2e 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,86 +727,71 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,86 +730,71 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27658,7 +27661,7 @@ index 4359651..df83c2e 100644
                  ),
                ),
              ],
-@@ -632,3 +801,62 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -632,3 +804,62 @@ class _ImageViewerState extends State<_ImageViewer> {
      );
    }
  }
