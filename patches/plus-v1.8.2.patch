@@ -232,6 +232,46 @@ index 3880239..2733425 100644
          inForeground = true
          // Another app may have been changed meanwhile.
          textActions?.forget()
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/diagnostics/SystemImePrompt.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/diagnostics/SystemImePrompt.kt
+index 128321b..a6478e9 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/diagnostics/SystemImePrompt.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/diagnostics/SystemImePrompt.kt
+@@ -53,14 +53,12 @@ internal class SystemImePrompt : Application.ActivityLifecycleCallbacks {
+         val call = Pending(result)
+         pending = call
+         try {
+-            val collect = io.github.ccch1mneyyy.dsh_app.phone.PhonePromptUi.PromptButton(
+-                activity, android.os.SystemClock.elapsedRealtime() + 600,
+-            ) { pending === call && resumed && host === activity &&
+-                activity.window.decorView.display?.displayId == android.view.Display.DEFAULT_DISPLAY }.apply {
+-                text = AppStrings.get(activity, R.string.ime_diagnostics_consent_collect)
+-                val padding = (24 * resources.displayMetrics.density).toInt()
+-                setPadding(padding, padding, padding, padding)
+-                setOnClickListener {
++            // 深色主题 + 系统按钮：自绘的 PromptButton 会被悬浮球等覆盖层判成
++            // "窗口被遮挡"而拒收点击（只剩取消能点）。
++            call.dialog = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
++                .setTitle(AppStrings.get(activity, R.string.ime_diagnostics_consent_title))
++                .setMessage(AppStrings.get(activity, R.string.ime_diagnostics_consent_body))
++                .setPositiveButton(AppStrings.get(activity, R.string.ime_diagnostics_consent_collect)) { _, _ ->
+                     if (pending !== call || host !== activity || !resumed || !call.consent.approveAndConsume()) {
+                         finish(call, SystemImeEvidence.result("cancelled"))
+                     } else {
+@@ -68,14 +66,9 @@ internal class SystemImePrompt : Application.ActivityLifecycleCallbacks {
+                         start(call, activity)
+                     }
+                 }
+-            }
+-            call.dialog = AlertDialog.Builder(activity)
+-                .setTitle(AppStrings.get(activity, R.string.ime_diagnostics_consent_title))
+-                .setMessage(AppStrings.get(activity, R.string.ime_diagnostics_consent_body))
+                 .setNegativeButton(AppStrings.get(activity, R.string.ime_diagnostics_consent_cancel)) { _, _ ->
+                     finish(call, SystemImeEvidence.result("denied"))
+                 }
+-                .setView(collect)
+                 .setOnCancelListener { finish(call, SystemImeEvidence.result("denied")) }
+                 .create().also { it.setCanceledOnTouchOutside(false); it.show() }
+         } catch (_: Exception) { finish(call, SystemImeEvidence.result("cancelled")) }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt
 index f98f675..1760ffb 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt
