@@ -27182,16 +27182,17 @@ index 0000000..10207b8
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651..bb11fc7 100644
+index 4359651..c520ba6 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
-@@ -1,3 +1,5 @@
+@@ -1,3 +1,6 @@
 +import 'dart:async';
++import 'dart:ui' show ImageFilter;
 +
  import 'package:dsh_client/dsh_client.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
-@@ -473,38 +475,175 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,38 +476,175 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27376,7 +27377,7 @@ index 4359651..bb11fc7 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +672,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +673,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27388,7 +27389,7 @@ index 4359651..bb11fc7 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,28 +685,25 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,28 +686,25 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27422,9 +27423,25 @@ index 4359651..bb11fc7 100644
          body: AnnotatedRegion<SystemUiOverlayStyle>(
            value: SystemUiOverlayStyle.light.copyWith(
              statusBarColor: Colors.transparent,
-@@ -573,62 +712,92 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -572,63 +712,108 @@ class _ImageViewerState extends State<_ImageViewer> {
+           ),
            child: Stack(
              children: [
++              // 背景是这张图自己的模糊放大版：既不是黑底，也不会透出聊天页。
++              Positioned.fill(
++                child: FutureBuilder<ImageProvider>(
++                  future: _image(_page),
++                  initialData: _page == widget.initialPage ? widget.firstProvider : null,
++                  builder: (context, snapshot) {
++                    final provider = snapshot.data;
++                    if (provider == null) return const SizedBox.shrink();
++                    return ImageFiltered(
++                      imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 28, tileMode: TileMode.clamp),
++                      child: Image(image: provider, fit: BoxFit.cover, gaplessPlayback: true),
++                    );
++                  },
++                ),
++              ),
                Positioned.fill(
 -                child: ImagePager(
 +                // 顶部给按钮条让出位置：图片不再被 ✕ / 页码 / 文件名压住。
