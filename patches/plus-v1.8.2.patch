@@ -396,6 +396,38 @@ index 0000000..1428b31
 +        }.let { out.toString() to err.toString() }
 +    }
 +}
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/McpServer.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/McpServer.kt
+index f226f3a..c89cea8 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/McpServer.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/McpServer.kt
+@@ -56,7 +56,8 @@ class McpServer(
+     private val call: (name: String, args: Map<String, Any?>, caller: PhoneCaller?) -> ToolOutput,
+     private val serverVersion: String = "1",
+     private val diagnostics: ((Map<String, Any?>, PhoneCaller?) -> ToolOutput)? = null,
+-    private val unavailableTool: ((String) -> ToolOutput?)? = null,
++    // listed=true 是 tools/list 的筛选，false 是 tools/call 前的拦截：列不列出来和能不能执行是两回事。
++    private val unavailableTool: ((String, Boolean) -> ToolOutput?)? = null,
+ ) {
+     sealed interface Dispatch {
+         /** Nothing to send (notification, response, blank line). */
+@@ -117,7 +118,7 @@ class McpServer(
+                 val listed = if (unavailable == null) tools else {
+                     // Subscribe before reading availability so a concurrent setting change cannot be lost.
+                     onToolsList?.invoke()
+-                    tools.filter { unavailable(it.getValue("name") as String) == null }
++                    tools.filter { unavailable(it.getValue("name") as String, true) == null }
+                 }
+                 Dispatch.Reply(result(id, mapOf("tools" to listed)))
+             }
+@@ -147,7 +148,7 @@ class McpServer(
+                     PhoneCaller.parse(meta[PhoneCaller.META_KEY])
+                         ?: return Dispatch.Reply(error(id, INVALID_PARAMS, "Invalid phone caller context"))
+                 } else null
+-                unavailableTool?.invoke(name)?.let { return Dispatch.Reply(result(id, toolResult(it))) }
++                unavailableTool?.invoke(name, false)?.let { return Dispatch.Reply(result(id, toolResult(it))) }
+                 // Optional host correlation, never part of caller identity or tool arguments.
+                 val dispatchSeq = if (caller != null && name == PhoneToolCatalog.TASK) {
+                     ((meta?.get(PhoneCaller.META_KEY) as? Map<*, *>)?.get("dispatchSeq") as? Long)
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt
 index 98be7f7..fded0ed 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/NotificationGate.kt
@@ -432,7 +464,7 @@ index 909b5ba..4005f38 100644
  
      companion object {
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
-index 0ad377c..2b1c013 100644
+index 0ad377c..ab6893c 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 @@ -31,12 +31,14 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
@@ -500,13 +532,11 @@ index 0ad377c..2b1c013 100644
      }, { end ->
          try {
              operatorBridge.endRun(end.sessionId, end.runId)
-@@ -296,7 +320,41 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -296,7 +320,38 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          }
      }
  
-+    /** 上次按哪个通道通知过宿主列举工具；通道变了要重发 tools/list_changed。 */
-+    @Volatile private var listedChannelMode: String? = null
-+
+-    private fun unavailableTool(name: String): ToolOutput? {
 +    /**
 +     * 通道能不能给出 uid 0：root 通道直接算，Sui/Shizuku 要实测一次 `su 0 -c id -u`。
 +     * 缓存跟着通道走：换了通道立刻重测，不能拿上一个通道的结论决定 root 工具列不列。
@@ -527,13 +557,13 @@ index 0ad377c..2b1c013 100644
 +        return ok
 +    }
 +
-     private fun unavailableTool(name: String): ToolOutput? {
++    private fun unavailableTool(name: String, listed: Boolean): ToolOutput? {
 +        if (name == PhoneToolCatalog.DHIZUKU && (!dhizukuMode() || !dhizukuAllowed())) {
 +            return ToolOutput("Dhizuku 通道没启用，或没允许模型执行 Dhizuku 命令；到「特权通道与工具 › Dhizuku（设备所有者）」里开启。", isError = true)
 +        }
 +        // root / shell 两条工具始终列出来（藏起来会让模型以为没有 root 工具）；
-+        // 但 root 工具要先确认这条通道真能给 uid 0，否则调用会直接说明原因。
-+        if (name == PhoneToolCatalog.ROOT_TOOL && !canExecuteAsRoot()) {
++        // 能不能以 uid 0 执行在调用时再确认，不能执行就直接说明原因。
++        if (name == PhoneToolCatalog.ROOT_TOOL && !listed && !canExecuteAsRoot()) {
 +            return ToolOutput(
 +                "当前特权通道只提供 shell(uid 2000)，root 工具用不了：把通道换成 root，或在 Sui 里给 root 授权后重试。",
 +                isError = true,
@@ -542,7 +572,7 @@ index 0ad377c..2b1c013 100644
          if (name != PhoneToolCatalog.TASK) return null
          val selection = try { flutterPrefs.getString(OPERATOR_MODEL_KEY, null) } catch (_: ClassCastException) { null }
          return if (PhoneToolCatalog.hasOperatorModel(selection)) null else PhoneOperatorBridge.unavailable()
-@@ -469,7 +527,22 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -469,7 +524,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          PhoneRegistry.controlListener = this
          PhoneRegistry.unlocks = { policies().unlocks }
          // Never enter registry from a BackgroundControl callback's ownership monitor.
@@ -554,19 +584,12 @@ index 0ad377c..2b1c013 100644
 +                KeepAliveGuard.onChannelChanged(app)
 +                // A task may have started: resume a 虚拟屏 preview paused by 全局省电.
 +                VscreenOverlayService.wake(app)
-+                // 换特权通道会改变 root 工具能不能列出来；不通知的话宿主一直用旧工具清单。
-+                val mode = channelModeName()
-+                if (mode != listedChannelMode) {
-+                    listedChannelMode = mode
-+                    rootProbe = null
-+                    bridge.toolsChanged()
-+                }
 +            }
 +        }
          background.onPreviewChanged = { main.post { preview.refresh() } }
          background.localOcrAllowed = { target ->
              isEnabled() && !isLocked() && target.packageName != app.packageName &&
-@@ -487,6 +560,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -487,6 +550,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                  }
              })
          }
@@ -581,7 +604,7 @@ index 0ad377c..2b1c013 100644
          // The app's start: a force stop took the accessibility service out of the settings.
          cleanupIo.execute { taskJournal.load(); emitStatus() }
          ticker.execute {
-@@ -499,6 +580,107 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -499,6 +570,107 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      fun isEnabled(): Boolean = switchedOn(app)
  
@@ -689,7 +712,7 @@ index 0ad377c..2b1c013 100644
      /** Off stops control tasks after any in-flight keeper settings write; diagnostics keeps its transport.
       * On needs an engine restart (the UI does it); the rebind gap never holds this switch.
       */
-@@ -1003,6 +1185,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1003,6 +1175,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      fun appDetailsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
  
@@ -718,7 +741,7 @@ index 0ad377c..2b1c013 100644
      /** Debug probe only. The worker builds values; only the successful caller may persist them. */
      internal fun collectNavigationMaterial(driver: io.github.ccch1mneyyy.dsh_app.phone.a11y.MainScreenDriver,
                                            seq: Int, publish: (ByteArray) -> Unit) {
-@@ -1136,8 +1340,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1136,8 +1330,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      /** Called only on ticker: complete sampling and revision assignment cannot interleave. */
      private fun captureStatus(): Map<String, Any?> {
@@ -747,7 +770,7 @@ index 0ad377c..2b1c013 100644
              "bridgeListening" to bridge.listening,
              "a11y" to linkedMapOf("enabled" to a11yEnabledInSettings(), "serviceConnected" to (PhoneRegistry.mainDriver != null)),
              "overlay" to (PhoneRegistry.overlayGate != null),
-@@ -1400,8 +1624,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1400,8 +1614,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? {
          if (screen != PhoneScreen.BACKGROUND) return null
@@ -758,7 +781,7 @@ index 0ad377c..2b1c013 100644
      }
  
      override fun a11yState(): A11yState = when {
-@@ -1413,11 +1637,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1413,11 +1627,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      override fun backgroundUnavailable(): String {
          val reason = (backgroundStatus()["reason"] as? String)?.let { "（$it）" } ?: ""
          // l10n:keep agent stop reason
@@ -802,7 +825,7 @@ index 0ad377c..2b1c013 100644
      override fun androidShell(): PhoneShellExecutor = PhoneShellExecutor { ownerId, command, timeoutMs, live, confirm ->
          shell.execute(ownerId, command, timeoutMs, live, confirm)
      }
-@@ -1455,6 +1710,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1455,6 +1700,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          internal val keeperSwitchLock = Any()
          private const val K_POLICIES = "policies"
          private const val K_TCP_FALLBACK = "tcpFallback"
@@ -19508,6 +19531,19 @@ index 3167b8b..4d2f8ab 100644
 +            android:targetPackage="io.github.mosota.dshgo" />
      </shortcut>
  </shortcuts>
+diff --git a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCallerTest.kt b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCallerTest.kt
+index 69f39d1..a60bf9d 100644
+--- a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCallerTest.kt
++++ b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCallerTest.kt
+@@ -10,7 +10,7 @@ class PhoneCallerTest {
+         val server = McpServer(PhoneToolCatalog.listJson(), { name, _, _ ->
+             calls += name
+             ToolOutput("ok")
+-        }, unavailableTool = { name ->
++        }, unavailableTool = { name, _ ->
+             if (name == PhoneToolCatalog.TASK && !PhoneToolCatalog.hasOperatorModel(stored)) PhoneOperatorBridge.unavailable() else null
+         })
+         fun result(method: String, name: String? = null): Map<*, *> {
 diff --git a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolSchemaTest.kt b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolSchemaTest.kt
 index a8db72c..2ae0cbd 100644
 --- a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneToolSchemaTest.kt
