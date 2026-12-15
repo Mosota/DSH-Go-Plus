@@ -56,10 +56,12 @@ jobs:
             || { echo "stale patch: the shell/root label split is missing"; exit 1; }
           grep -q 'append(" → ").append(if (uid == 0) "降权到" else "提权到")' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt \
             || { echo "stale patch: the shell downgrade note is missing"; exit 1; }
-          grep -q 'listedChannelMode' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt \
-            || { echo "stale patch: the tools refresh on channel change is missing"; exit 1; }
           grep -q 'fun currentMode()' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/BackgroundControl.kt \
             || { echo "stale patch: the channel mode accessor is missing"; exit 1; }
+          grep -q 'name == PhoneToolCatalog.ROOT_TOOL && !listed' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt \
+            || { echo "stale patch: the root tool is filtered out of the list again"; exit 1; }
+          grep -q 'unavailableTool?.invoke(name, false)' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/McpServer.kt \
+            || { echo "stale patch: the list/call availability split is missing"; exit 1; }
           grep -q 'ExpandReveal(' app/lib/ui/phone/phone_widgets.dart \
             || { echo "stale patch: the fold animation is missing"; exit 1; }
           grep -q '_openedAt' app/lib/ui/chat/widgets/attachments.dart \
