@@ -464,7 +464,7 @@ index 909b5ba..4005f38 100644
  
      companion object {
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
-index 0ad377c..ab6893c 100644
+index 0ad377c..7479dc7 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 @@ -31,12 +31,14 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
@@ -494,7 +494,7 @@ index 0ad377c..ab6893c 100644
  import io.github.ccch1mneyyy.dsh_app.runtime.DshService
  import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
  import java.io.File
-@@ -265,14 +268,35 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -265,14 +268,34 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          })
      internal val operatorBridge = PhoneOperatorBridge(SystemClock::elapsedRealtime, trace.processId)
      private val flutterPrefs = app.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
@@ -524,15 +524,14 @@ index 0ad377c..ab6893c 100644
          else if (call.name == PhoneToolCatalog.TASK) operatorBridge.admit(call, sessions)
 -        else if (call.name == PhoneCore.REPLAY) replayWork(call) else sessions.nativeToolWork(call)
 +        else if (call.name == PhoneCore.REPLAY) replayWork(call)
-+        // 通道工具（shell / device）只借特权通道，不受「本轮手机操控已停止」影响。
-+        // 通道工具（root / shell / device / dhizuku）只借特权通道，不受「本轮手机操控已停止」影响。
++        // 通道工具（root / shell / device / dhizuku）只借特权通道，不走手机操控任务。
 +        else sessions.nativeToolWork(call, channelTool = call.name == PhoneToolCatalog.SHELL ||
 +            call.name == PhoneToolCatalog.ROOT_TOOL || call.name == PhoneToolCatalog.SHELL_TOOL ||
 +            call.name == PhoneToolCatalog.DEVICE || call.name == PhoneToolCatalog.DHIZUKU)
      }, { end ->
          try {
              operatorBridge.endRun(end.sessionId, end.runId)
-@@ -296,7 +320,38 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -296,7 +319,38 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          }
      }
  
@@ -572,7 +571,7 @@ index 0ad377c..ab6893c 100644
          if (name != PhoneToolCatalog.TASK) return null
          val selection = try { flutterPrefs.getString(OPERATOR_MODEL_KEY, null) } catch (_: ClassCastException) { null }
          return if (PhoneToolCatalog.hasOperatorModel(selection)) null else PhoneOperatorBridge.unavailable()
-@@ -469,7 +524,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -469,7 +523,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          PhoneRegistry.controlListener = this
          PhoneRegistry.unlocks = { policies().unlocks }
          // Never enter registry from a BackgroundControl callback's ownership monitor.
@@ -589,7 +588,7 @@ index 0ad377c..ab6893c 100644
          background.onPreviewChanged = { main.post { preview.refresh() } }
          background.localOcrAllowed = { target ->
              isEnabled() && !isLocked() && target.packageName != app.packageName &&
-@@ -487,6 +550,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -487,6 +549,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                  }
              })
          }
@@ -604,7 +603,7 @@ index 0ad377c..ab6893c 100644
          // The app's start: a force stop took the accessibility service out of the settings.
          cleanupIo.execute { taskJournal.load(); emitStatus() }
          ticker.execute {
-@@ -499,6 +570,107 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -499,6 +569,107 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      fun isEnabled(): Boolean = switchedOn(app)
  
@@ -712,7 +711,7 @@ index 0ad377c..ab6893c 100644
      /** Off stops control tasks after any in-flight keeper settings write; diagnostics keeps its transport.
       * On needs an engine restart (the UI does it); the rebind gap never holds this switch.
       */
-@@ -1003,6 +1175,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1003,6 +1174,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      fun appDetailsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
  
@@ -741,7 +740,7 @@ index 0ad377c..ab6893c 100644
      /** Debug probe only. The worker builds values; only the successful caller may persist them. */
      internal fun collectNavigationMaterial(driver: io.github.ccch1mneyyy.dsh_app.phone.a11y.MainScreenDriver,
                                            seq: Int, publish: (ByteArray) -> Unit) {
-@@ -1136,8 +1330,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1136,8 +1329,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      /** Called only on ticker: complete sampling and revision assignment cannot interleave. */
      private fun captureStatus(): Map<String, Any?> {
@@ -770,7 +769,7 @@ index 0ad377c..ab6893c 100644
              "bridgeListening" to bridge.listening,
              "a11y" to linkedMapOf("enabled" to a11yEnabledInSettings(), "serviceConnected" to (PhoneRegistry.mainDriver != null)),
              "overlay" to (PhoneRegistry.overlayGate != null),
-@@ -1400,8 +1614,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1400,8 +1613,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? {
          if (screen != PhoneScreen.BACKGROUND) return null
@@ -781,7 +780,7 @@ index 0ad377c..ab6893c 100644
      }
  
      override fun a11yState(): A11yState = when {
-@@ -1413,11 +1627,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1413,11 +1626,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      override fun backgroundUnavailable(): String {
          val reason = (backgroundStatus()["reason"] as? String)?.let { "（$it）" } ?: ""
          // l10n:keep agent stop reason
@@ -825,7 +824,7 @@ index 0ad377c..ab6893c 100644
      override fun androidShell(): PhoneShellExecutor = PhoneShellExecutor { ownerId, command, timeoutMs, live, confirm ->
          shell.execute(ownerId, command, timeoutMs, live, confirm)
      }
-@@ -1455,6 +1700,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1455,6 +1699,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          internal val keeperSwitchLock = Any()
          private const val K_POLICIES = "policies"
          private const val K_TCP_FALLBACK = "tcpFallback"
@@ -7819,7 +7818,7 @@ index fb26666..c22d550 100644
       */
      private fun takeOverButton(ctx: Context, p: PromptPresentation, takeover: HandoffTakeover, armedAt: Long, main: Handler,
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt
-index 8d6edde..04b4b38 100644
+index 8d6edde..ee2da01 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt
 @@ -255,9 +255,11 @@ class PhoneTaskSessions(
@@ -7827,37 +7826,52 @@ index 8d6edde..04b4b38 100644
  
      /** Called while PhoneBridge still holds its launch lock, before dispatch enters its pool. */
 -    fun admit(attribution: PhoneCaller?, parentDeadlineMs: Long? = null) = admitFrom(attribution, parentDeadlineMs, null)
-+    fun admit(attribution: PhoneCaller?, parentDeadlineMs: Long? = null, channelTool: Boolean = false) =
-+        admitFrom(attribution, parentDeadlineMs, null, channelTool)
++    fun admit(attribution: PhoneCaller?, parentDeadlineMs: Long? = null) =
++        admitFrom(attribution, parentDeadlineMs, null)
  
 -    internal fun admitFrom(attribution: PhoneCaller?, parentDeadlineMs: Long? = null, companionDomain: CompanionDomain?): Admission {
 +    internal fun admitFrom(attribution: PhoneCaller?, parentDeadlineMs: Long? = null,
-+                           companionDomain: CompanionDomain?, channelTool: Boolean = false): Admission {
++                           companionDomain: CompanionDomain?): Admission {
          val startedAt = clock()
          // Only ambient recovery needs platform state. Bind the out-of-lock read to its stop epoch.
          val readinessEpoch = synchronized(lock) {
-@@ -274,7 +276,8 @@ class PhoneTaskSessions(
-             // B1 attribution alone does not prove the client can deliver an exact run end.
-             val caller = attribution?.takeIf { it.runLifecycle == 1 }
-             val key = Key(caller?.sessionId, caller?.runId)
--            if (caller != null) {
-+            // shell / device 只借通道，不参与"操控手机"：手机操控被停不该连带它们。
-+            if (caller != null && !channelTool) {
-                 if (companionDomain?.closed == true || companionDomain == null && caller.sessionId in removedHostSessions)
-                     return Admission(null, epoch, PhoneTasks.RUN_ENDED_MESSAGE, startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)
-                 if (key in endedRuns) return Admission(null, epoch, PhoneTasks.RUN_ENDED_MESSAGE, startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)
-@@ -359,8 +362,9 @@ class PhoneTaskSessions(
+@@ -359,7 +361,11 @@ class PhoneTaskSessions(
          run(admission, PhoneCore.REPLAY, emptyMap(), selection, selections, outcomes)
  
      internal fun nativeToolWork(call: McpServer.Dispatch.Call, exactPackage: Boolean = false,
 +                               channelTool: Boolean = false,
                                 onEncoded: ((String, ToolOutput) -> Unit)? = null): PhoneCallWork {
--        val admission = admit(call.caller)
-+        val admission = admit(call.caller, channelTool = channelTool)
++        // 特权通道工具（root / shell / device / dhizuku）只借通道，不是「操控手机」：
++        // 不进任务、不记中断日志、不看「本轮已停止」，所以不会被手机操控那边的事挡住。
++        if (channelTool) return channelToolWork(call, onEncoded)
+         val admission = admit(call.caller)
          if (onEncoded != null) admission.task?.takeIf { it.sessionId != null && it.runId != null }?.core?.debugProbeDiagnostics = true
          val commit = PhoneReplyCommit()
-         return PhoneCallWork(
-@@ -1312,8 +1316,8 @@ class PhoneTaskSessions(
+@@ -378,6 +384,23 @@ class PhoneTaskSessions(
+         )
+     }
+ 
++    /** 通道工具不经 Admission：没有任务、没有中断记录、没有「本轮已停止」。 */
++    private fun channelToolWork(call: McpServer.Dispatch.Call,
++                                onEncoded: ((String, ToolOutput) -> Unit)? = null): PhoneCallWork {
++        val commit = PhoneReplyCommit()
++        return PhoneCallWork(
++            invoke = {
++                var output: ToolOutput? = null
++                val line = call.runWithCommit(commit) { name, args, _ ->
++                    legacyCore.call(name, args).also { if (onEncoded != null) output = it }
++                }
++                output?.let { onEncoded?.invoke(line, it) }
++                line
++            },
++            nativeReplyCommit = commit,
++        )
++    }
++
+     fun run(admission: Admission, name: String, args: Map<String, Any?>, exactOpenPackage: Boolean = false): ToolOutput =
+         run(admission, name, args, null, null, null, exactOpenPackage)
+ 
+@@ -1312,8 +1335,8 @@ class PhoneTaskSessions(
  
      companion object {
          // l10n:keep agent resource admission
@@ -20390,6 +20404,19 @@ index 0000000..b4c8ba2
 +[class*="_dialog_"] > *:first-child {
 +  margin-top: 4px;
 +}
+diff --git a/app/lib/diagnostics/automatic_diagnostics.dart b/app/lib/diagnostics/automatic_diagnostics.dart
+index 45b36df..a1a3950 100644
+--- a/app/lib/diagnostics/automatic_diagnostics.dart
++++ b/app/lib/diagnostics/automatic_diagnostics.dart
+@@ -261,7 +261,7 @@ class AutomaticDiagnostics extends ChangeNotifier {
+       }
+       if (!current() || signatures.isEmpty) return;
+       final prompt =
+-          '请仅根据以下结构化 dsh-Go 故障事实进行分析，给出证据、不确定性和最小手动恢复步骤。'
++          '请仅根据以下结构化 DSH Go Plus 故障事实进行分析，给出证据、不确定性和最小手动恢复步骤。'
+           '不要调用工具、执行命令、改权限、读取其他文件、创建计划或向 GitHub 外发；未授权进一步采集。\n'
+           '${jsonEncode(diagnosticsAnalysisFacts(snapshot))}';
+       await send(prompt, current, (id, cancel) async {
 diff --git a/app/lib/diagnostics/diagnostics_bundle.dart b/app/lib/diagnostics/diagnostics_bundle.dart
 index 86f0352..e9b0586 100644
 --- a/app/lib/diagnostics/diagnostics_bundle.dart
@@ -20404,7 +20431,7 @@ index 86f0352..e9b0586 100644
      'visualReplies': s.visualReplies,
    };
 diff --git a/app/lib/l10n/app_en.arb b/app/lib/l10n/app_en.arb
-index 17a4b14..e623d8f 100644
+index 17a4b14..564772d 100644
 --- a/app/lib/l10n/app_en.arb
 +++ b/app/lib/l10n/app_en.arb
 @@ -3,8 +3,8 @@
@@ -20443,6 +20470,33 @@ index 17a4b14..e623d8f 100644
    "accessVivoPopupPath": "Permission management › {app} › Display pop-up windows in background",
    "accessXiaomiPopupPath": "Manage apps › {app} › Other permissions › Display pop-up windows while running in the background",
    "accessOverlayTitle": "Allow display over other apps",
+@@ -539,7 +539,7 @@
+   "androidShellEntryHint": "Separate system-command channel, off by default",
+   "androidShellSubtitle": "Run Android system commands on this phone via Shizuku or self-ADB (separate from Ubuntu bash).",
+   "androidShellEnable": "Allow Android Shell",
+-  "androidShellEnableHint": "Independent of non-disruptive mode and screen confirmation.\n\nOnly adds an Android command channel; Ubuntu tools like bash and run_code keep working side by side.",
++  "androidShellEnableHint": "Independent of the virtual display and screen confirmation.\n\nOnly adds an Android command channel; Ubuntu tools like bash and run_code keep working side by side.",
+   "androidShellConfirmationNote": "Every command needs confirmation and may change system settings and files.",
+   "androidShellMasterOff": "Turn on Phone control on the previous page first.",
+   "androidShellRiskTitle": "Allow Android system commands?",
+@@ -548,7 +548,7 @@
+   "androidShellBackend": "Connection method",
+   "androidShellDetails": "Details",
+   "androidShellReady": "Connected",
+-  "androidShellShizukuHint": "Uses a running Shizuku (requires separate authorization). Doesn't need Android 14, accessibility, or non-disruptive mode.",
++  "androidShellShizukuHint": "Uses a running Shizuku (requires separate authorization). Doesn't need Android 14, accessibility, or a virtual display.",
+   "androidShellAdb": "Self-ADB",
+   "androidShellAdbHint": "Connects to this phone's wireless debugging with the app's private ADB identity only.",
+   "androidShellInstalled": "Shizuku installed",
+@@ -557,7 +557,7 @@
+   "androidShellPaired": "ADB paired",
+   "androidShellConnected": "ADB connected",
+   "androidShellAuthorize": "Request Shizuku authorization",
+-  "androidShellAuthorizeHint": "Install and start Shizuku first, then tap here to authorize dsh-Go. Opening or refreshing this page won't prompt.",
++  "androidShellAuthorizeHint": "Install and start Shizuku first, then tap here to authorize DSH Go Plus. Opening or refreshing this page won't prompt.",
+   "androidShellStatus": "Execution status",
+   "androidShellUid": "Actual UID",
+   "androidShellUidUnknown": "Not reported yet",
 @@ -885,7 +885,7 @@
    "botsCommunity": "Community",
    "botsForum": "Forum",
@@ -20518,6 +20572,15 @@ index 17a4b14..e623d8f 100644
    "localeTitle": "Language",
    "localeSystem": "System",
    "localeZh": "简体中文",
+@@ -3937,7 +3937,7 @@
+   "engineCapYes": "Available",
+   "engineCapNone": "Unavailable",
+   "marketInstallRefused": "This engine can't install market plugins",
+-  "localEnvChooseUseTitle": "How will you use dsh-Go?",
++  "localEnvChooseUseTitle": "How will you use DSH Go Plus?",
+   "localEnvTavernTitle": "Chat with characters",
+   "localEnvTavernDetail": "Bring DeepSeek chats over here too · nothing to install",
+   "marketDisclaimerTitle": "Plugin marketplace risks and disclaimer",
 @@ -3945,13 +3945,13 @@
    "marketDisclaimerLeave": "Not now",
    "marketDisclaimerAccept": "I’ve read this. Continue",
@@ -21581,7 +21644,7 @@ index 17a4b14..e623d8f 100644
    "workshopUpdateTo": "Update to {version}",
    "workshopInstalledWithdrawn": "The version you installed has been withdrawn. It still works; update if a newer version is listed, otherwise consider removing it.",
 diff --git a/app/lib/l10n/app_zh.arb b/app/lib/l10n/app_zh.arb
-index 0572969..fbdf80c 100644
+index 0572969..180cccf 100644
 --- a/app/lib/l10n/app_zh.arb
 +++ b/app/lib/l10n/app_zh.arb
 @@ -3,8 +3,8 @@
@@ -21613,6 +21676,33 @@ index 0572969..fbdf80c 100644
    "accessVivoPopupPath": "权限管理 › {app} › 后台弹出界面",
    "@accessVivoPopupPath": {
      "placeholders": {
+@@ -1021,7 +1021,7 @@
+   "androidShellEntryHint": "独立的系统命令通道，默认关闭",
+   "androidShellSubtitle": "经 Shizuku 或自连 ADB 执行本机 Android 系统命令（独立于 Ubuntu 里的 bash）。",
+   "androidShellEnable": "允许 Android Shell",
+-  "androidShellEnableHint": "独立开关，不随不打扰模式或屏幕免确认联动。\n\n仅新增 Android 命令通道，不影响 Ubuntu 的 bash / run_code，可同时使用。",
++  "androidShellEnableHint": "独立开关，不随虚拟屏或屏幕免确认联动。\n\n仅新增 Android 命令通道，不影响 Ubuntu 的 bash / run_code，可同时使用。",
+   "androidShellConfirmationNote": "每条命令均需确认，可能修改系统和文件。",
+   "androidShellMasterOff": "先在上一页打开「手机操控」。",
+   "androidShellRiskTitle": "允许执行 Android 系统命令？",
+@@ -1030,7 +1030,7 @@
+   "androidShellBackend": "连接方式",
+   "androidShellDetails": "详情",
+   "androidShellReady": "已连接",
+-  "androidShellShizukuHint": "使用已启动的 Shizuku（需单独授权），不要求 Android 14、无障碍或不打扰模式。",
++  "androidShellShizukuHint": "使用已启动的 Shizuku（需单独授权），不要求 Android 14、无障碍或虚拟屏。",
+   "androidShellAdb": "自连 ADB",
+   "androidShellAdbHint": "连本机无线调试，用 App 私有 ADB 身份，不连其他设备。",
+   "androidShellInstalled": "Shizuku 已安装",
+@@ -1039,7 +1039,7 @@
+   "androidShellPaired": "ADB 已配对",
+   "androidShellConnected": "ADB 已连接",
+   "androidShellAuthorize": "申请 Shizuku 授权",
+-  "androidShellAuthorizeHint": "先安装并启动 Shizuku，再点此授权 dsh-Go；打开或刷新本页不会自动弹窗。",
++  "androidShellAuthorizeHint": "先安装并启动 Shizuku，再点此授权 DSH Go Plus；打开或刷新本页不会自动弹窗。",
+   "androidShellStatus": "执行状态",
+   "androidShellUid": "实际 UID",
+   "androidShellUidUnknown": "尚未报告",
 @@ -1760,7 +1760,7 @@
    "botsCommunity": "社区",
    "botsForum": "论坛",
@@ -21688,6 +21778,15 @@ index 0572969..fbdf80c 100644
    "localeTitle": "语言",
    "localeSystem": "跟随系统",
    "localeZh": "简体中文",
+@@ -7462,7 +7462,7 @@
+   "engineCapYes": "可以",
+   "engineCapNone": "不可用",
+   "marketInstallRefused": "这个引擎不能安装市场插件",
+-  "localEnvChooseUseTitle": "想怎么用 dsh-Go？",
++  "localEnvChooseUseTitle": "想怎么用 DSH Go Plus？",
+   "localEnvTavernTitle": "和角色聊天",
+   "localEnvTavernDetail": "接回 DeepSeek 的对话也在这里 · 不用安装",
+   "marketDisclaimerTitle": "插件市场风险提示与免责声明",
 @@ -7470,13 +7470,13 @@
    "marketDisclaimerLeave": "暂不进入",
    "marketDisclaimerAccept": "我已阅读，进入市场",
@@ -22934,6 +23033,68 @@ index 2571999..90c90be 100644
    "accessVivoPopupPath": "权限管理 › {app} › 后台弹出界面",
    "@accessVivoPopupPath": {
      "placeholders": {
+diff --git a/app/lib/l10n/parts/android_shell_en.arb b/app/lib/l10n/parts/android_shell_en.arb
+index ebe9d3d..0f128cf 100644
+--- a/app/lib/l10n/parts/android_shell_en.arb
++++ b/app/lib/l10n/parts/android_shell_en.arb
+@@ -3,7 +3,7 @@
+   "androidShellEntryHint": "Separate system-command channel, off by default",
+   "androidShellSubtitle": "Run Android system commands on this phone via Shizuku or self-ADB (separate from Ubuntu bash).",
+   "androidShellEnable": "Allow Android Shell",
+-  "androidShellEnableHint": "Independent of non-disruptive mode and screen confirmation.\n\nOnly adds an Android command channel; Ubuntu tools like bash and run_code keep working side by side.",
++  "androidShellEnableHint": "Independent of the virtual display and screen confirmation.\n\nOnly adds an Android command channel; Ubuntu tools like bash and run_code keep working side by side.",
+   "androidShellConfirmationNote": "Every command needs confirmation and may change system settings and files.",
+   "androidShellMasterOff": "Turn on Phone control on the previous page first.",
+   "androidShellRiskTitle": "Allow Android system commands?",
+@@ -12,7 +12,7 @@
+   "androidShellBackend": "Connection method",
+   "androidShellDetails": "Details",
+   "androidShellReady": "Connected",
+-  "androidShellShizukuHint": "Uses a running Shizuku (requires separate authorization). Doesn't need Android 14, accessibility, or non-disruptive mode.",
++  "androidShellShizukuHint": "Uses a running Shizuku (requires separate authorization). Doesn't need Android 14, accessibility, or a virtual display.",
+   "androidShellAdb": "Self-ADB",
+   "androidShellAdbHint": "Connects to this phone's wireless debugging with the app's private ADB identity only.",
+   "androidShellInstalled": "Shizuku installed",
+@@ -21,7 +21,7 @@
+   "androidShellPaired": "ADB paired",
+   "androidShellConnected": "ADB connected",
+   "androidShellAuthorize": "Request Shizuku authorization",
+-  "androidShellAuthorizeHint": "Install and start Shizuku first, then tap here to authorize dsh-Go. Opening or refreshing this page won't prompt.",
++  "androidShellAuthorizeHint": "Install and start Shizuku first, then tap here to authorize DSH Go Plus. Opening or refreshing this page won't prompt.",
+   "androidShellStatus": "Execution status",
+   "androidShellUid": "Actual UID",
+   "androidShellUidUnknown": "Not reported yet",
+diff --git a/app/lib/l10n/parts/android_shell_zh.arb b/app/lib/l10n/parts/android_shell_zh.arb
+index e24cc83..0029b1f 100644
+--- a/app/lib/l10n/parts/android_shell_zh.arb
++++ b/app/lib/l10n/parts/android_shell_zh.arb
+@@ -3,7 +3,7 @@
+   "androidShellEntryHint": "独立的系统命令通道，默认关闭",
+   "androidShellSubtitle": "经 Shizuku 或自连 ADB 执行本机 Android 系统命令（独立于 Ubuntu 里的 bash）。",
+   "androidShellEnable": "允许 Android Shell",
+-  "androidShellEnableHint": "独立开关，不随不打扰模式或屏幕免确认联动。\n\n仅新增 Android 命令通道，不影响 Ubuntu 的 bash / run_code，可同时使用。",
++  "androidShellEnableHint": "独立开关，不随虚拟屏或屏幕免确认联动。\n\n仅新增 Android 命令通道，不影响 Ubuntu 的 bash / run_code，可同时使用。",
+   "androidShellConfirmationNote": "每条命令均需确认，可能修改系统和文件。",
+   "androidShellMasterOff": "先在上一页打开「手机操控」。",
+   "androidShellRiskTitle": "允许执行 Android 系统命令？",
+@@ -12,7 +12,7 @@
+   "androidShellBackend": "连接方式",
+   "androidShellDetails": "详情",
+   "androidShellReady": "已连接",
+-  "androidShellShizukuHint": "使用已启动的 Shizuku（需单独授权），不要求 Android 14、无障碍或不打扰模式。",
++  "androidShellShizukuHint": "使用已启动的 Shizuku（需单独授权），不要求 Android 14、无障碍或虚拟屏。",
+   "androidShellAdb": "自连 ADB",
+   "androidShellAdbHint": "连本机无线调试，用 App 私有 ADB 身份，不连其他设备。",
+   "androidShellInstalled": "Shizuku 已安装",
+@@ -21,7 +21,7 @@
+   "androidShellPaired": "ADB 已配对",
+   "androidShellConnected": "ADB 已连接",
+   "androidShellAuthorize": "申请 Shizuku 授权",
+-  "androidShellAuthorizeHint": "先安装并启动 Shizuku，再点此授权 dsh-Go；打开或刷新本页不会自动弹窗。",
++  "androidShellAuthorizeHint": "先安装并启动 Shizuku，再点此授权 DSH Go Plus；打开或刷新本页不会自动弹窗。",
+   "androidShellStatus": "执行状态",
+   "androidShellUid": "实际 UID",
+   "androidShellUidUnknown": "尚未报告",
 diff --git a/app/lib/l10n/parts/bots_en.arb b/app/lib/l10n/parts/bots_en.arb
 index a6bf63a..b41862a 100644
 --- a/app/lib/l10n/parts/bots_en.arb
@@ -23119,6 +23280,32 @@ index c6b0c8f..b7c477a 100644
    "liveIosUnsupported": "需要 iOS 16.2 或更高版本",
 -  "liveIosBlockedText": "在「设置」→「DSH Go」里打开「实时活动」"
 +  "liveIosBlockedText": "在「设置」→「DSH Go Plus」里打开「实时活动」"
+ }
+diff --git a/app/lib/l10n/parts/localenv_en.arb b/app/lib/l10n/parts/localenv_en.arb
+index bb0e07d..3dba23b 100644
+--- a/app/lib/l10n/parts/localenv_en.arb
++++ b/app/lib/l10n/parts/localenv_en.arb
+@@ -36,7 +36,7 @@
+   "engineCapYes": "Available",
+   "engineCapNone": "Unavailable",
+   "marketInstallRefused": "This engine can't install market plugins",
+-  "localEnvChooseUseTitle": "How will you use dsh-Go?",
++  "localEnvChooseUseTitle": "How will you use DSH Go Plus?",
+   "localEnvTavernTitle": "Chat with characters",
+   "localEnvTavernDetail": "Bring DeepSeek chats over here too · nothing to install"
+ }
+diff --git a/app/lib/l10n/parts/localenv_zh.arb b/app/lib/l10n/parts/localenv_zh.arb
+index 69ecc01..570e0b4 100644
+--- a/app/lib/l10n/parts/localenv_zh.arb
++++ b/app/lib/l10n/parts/localenv_zh.arb
+@@ -75,7 +75,7 @@
+   "engineCapYes": "可以",
+   "engineCapNone": "不可用",
+   "marketInstallRefused": "这个引擎不能安装市场插件",
+-  "localEnvChooseUseTitle": "想怎么用 dsh-Go？",
++  "localEnvChooseUseTitle": "想怎么用 DSH Go Plus？",
+   "localEnvTavernTitle": "和角色聊天",
+   "localEnvTavernDetail": "接回 DeepSeek 的对话也在这里 · 不用安装"
  }
 diff --git a/app/lib/l10n/parts/market_en.arb b/app/lib/l10n/parts/market_en.arb
 index 445ac0d..c4672ae 100644
@@ -27334,7 +27521,7 @@ index 0000000..10207b8
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651..dcdb41d 100644
+index 4359651..2d56890 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,6 @@
@@ -27349,7 +27536,7 @@ index 4359651..dcdb41d 100644
                    heroTag: 'draft-${a.id}',
                    image: MemoryImage(a.bytes),
 -                  onTap: () => openAttachmentGallery(context, gallery, initialPage: images.indexOf(a)),
-+                  onTap: () => openAttachmentGallery(context, gallery, initialPage: images.indexOf(a), from: _rectOf(context)),
++                  onTap: (origin) => openAttachmentGallery(context, gallery, initialPage: images.indexOf(a), originOf: origin),
                  )
                : FileCard(name: a.name, bytes: a.size, height: 56, tinted: true);
            final label = i < labels.length ? labels[i] : null;
@@ -27358,20 +27545,79 @@ index 4359651..dcdb41d 100644
            heroTag: 'draft-${draftImages[i].id}',
            image: MemoryImage(draftImages[i].bytes),
 -          onTap: () => openAttachmentGallery(context, gallery, initialPage: i),
-+          onTap: () => openAttachmentGallery(context, gallery, initialPage: i, from: _rectOf(context)),
++          onTap: (origin) => openAttachmentGallery(context, gallery, initialPage: i, originOf: origin),
          ),
        for (var i = 0; i < images.length; i++)
          _SessionImage(sessionId: sessionId!, images: images, index: i, single: single),
-@@ -317,7 +320,7 @@ class _SessionImage extends ConsumerWidget {
+@@ -239,7 +242,10 @@ class _Thumb extends StatelessWidget {
+ 
+   /// Known width / height when [size] is null, so the box doesn't jump on load.
+   final double? aspect;
+-  final VoidCallback? onTap;
++
++  /// 点按后交给它一个“量这个缩略图现在在屏幕哪”的函数：位置要等布局落定再量
++  /// （收键盘会把发送框整个挪走），所以不当场量好传进去。
++  final void Function(Rect? Function() origin)? onTap;
+ 
+   /// 「保存到相册」 / 「分享」 (sent images).
+   final VoidCallback? onLongPress;
+@@ -268,15 +274,16 @@ class _Thumb extends StatelessWidget {
+         child: picture,
+       );
+     }
++    final tap = onTap;
+     return Semantics(
+       image: true,
+-      button: onTap != null,
++      button: tap != null,
+       label: l10n.chatImage,
+       child: Pressable(
+-        enabled: onTap != null,
++        enabled: tap != null,
+         behavior: HitTestBehavior.translucent,
+         child: GestureDetector(
+-          onTap: onTap,
++          onTap: tap == null ? null : () => tap(() => _rectOf(context)),
+           onLongPress: onLongPress,
+           child: Hero(
+             tag: heroTag,
+@@ -304,7 +311,7 @@ class _SessionImage extends ConsumerWidget {
+     final aspect = (w != null && h != null && h > 0) ? w / h : 1.0;
+     final box = single ? null : const Size.square(88);
+     final tag = 'img-$sessionId-${attachment.attachmentId}';
+-    void open() {
++    void open(Rect? Function() origin) {
+       // The bubble may unmount while the viewer is open. Its lazy pages must
+       // read through the captured container, never a disposed WidgetRef.
+       final container = ProviderScope.containerOf(context, listen: false);
+@@ -317,7 +324,7 @@ class _SessionImage extends ConsumerWidget {
                  MemoryImage(await container.read(sessionImageProvider((sessionId, image)).future)),
            ),
        ];
 -      openAttachmentGallery(context, gallery, initialPage: index);
-+      openAttachmentGallery(context, gallery, initialPage: index, from: _rectOf(context));
++      openAttachmentGallery(context, gallery, initialPage: index, originOf: origin);
      }
  
      return switch (bytes) {
-@@ -473,38 +476,219 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -326,7 +333,7 @@ class _SessionImage extends ConsumerWidget {
+         aspect: aspect,
+         heroTag: tag,
+         image: sessionThumbnail(value, ((box?.width ?? _singleMax) * MediaQuery.devicePixelRatioOf(context)).round()),
+-        onTap: open,
++        onTap: (origin) => open(origin),
+         onLongPress: () =>
+             showImageActions(context, image: MemoryImage(value), load: () async => value, name: attachment.name),
+       ),
+@@ -335,7 +342,7 @@ class _SessionImage extends ConsumerWidget {
+         button: true,
+         label: context.l10n.chatImage,
+         child: GestureDetector(
+-          onTap: open,
++          onTap: () => open(() => _rectOf(context)),
+           behavior: HitTestBehavior.opaque,
+           child: _ImagePlaceholder(size: box, aspect: aspect, failed: bytes.hasError),
+         ),
+@@ -473,38 +480,235 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27385,10 +27631,21 @@ index 4359651..dcdb41d 100644
 +  return null;
 +}
 +
++/// 等一帧布局落定（键盘收起、页面重新排版）；最多等 400 ms，键盘本来就收着的直接过。
++Future<void> _settleLayout(BuildContext context) async {
++  final watch = Stopwatch()..start();
++  while (watch.elapsedMilliseconds < 400) {
++    await WidgetsBinding.instance.endOfFrame;
++    if (!context.mounted) return;
++    if (MediaQuery.viewInsetsOf(context).bottom == 0) return;
++  }
++}
++
 +/// 顶部按钮的落位：第一次拿到非零状态栏高度后就固定，避免首帧 insets 为 0 时先画在上边再跳下来。
 +double _galleryTopInset = 0;
 +
-+Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images, {int initialPage = 0, Rect? from}) async {
++Future<void> openAttachmentGallery(BuildContext context, List<ViewerImage> images,
++    {int initialPage = 0, Rect? Function()? originOf}) async {
    if (images.isEmpty) return Future.value();
 +  // 同一个手势可能触发两个入口（缩略图 + 外层点击）：只允许一个查看器，避免 push 两次。
 +  if (_galleryOpen) return;
@@ -27399,6 +27656,11 @@ index 4359651..dcdb41d 100644
 -      opaque: false,
 -      barrierColor: Colors.black.withValues(alpha: 0.92),
 -      transitionDuration: AppMotion.of(context, AppMotion.standard),
++  // 收键盘会把发送框整个挪到屏幕下面：缩略图的位置要等排版落定后再量，
++  // 否则量到的是键盘还在时的旧位置（屏幕中间），放大就像从屏幕中心开始。
++  await _settleLayout(context);
++  if (!context.mounted) return;
++  final from = originOf?.call();
 +  // 先把首图解码好，并把同一个 provider 交给查看器：第一帧就是全尺寸图，
 +  // 既不会先显示缩略图（那就是"闪一下"），也不会出现空占位。
 +  final firstIndex = initialPage.clamp(0, images.length - 1);
@@ -27601,7 +27863,7 @@ index 4359651..dcdb41d 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +717,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +737,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -27613,7 +27875,7 @@ index 4359651..dcdb41d 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,86 +730,71 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,86 +750,71 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -27740,7 +28002,7 @@ index 4359651..dcdb41d 100644
                  ),
                ),
              ],
-@@ -632,3 +804,62 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -632,3 +824,62 @@ class _ImageViewerState extends State<_ImageViewer> {
      );
    }
  }
@@ -31858,10 +32120,21 @@ index 0373f3a..9c2ee2e 100644
      ),
    );
 diff --git a/app/lib/update/update_config.dart b/app/lib/update/update_config.dart
-index bae404a..2697343 100644
+index bae404a..37793cd 100644
 --- a/app/lib/update/update_config.dart
 +++ b/app/lib/update/update_config.dart
-@@ -18,8 +18,8 @@
+@@ -6,6 +6,10 @@
+ /// The GitHub API backs up its manifest; public accelerators are a last resort.
+ ///
+ /// Build-time overrides (no code change needed):
++/// - `--dart-define=DSH_UPDATE_MIRROR=https://example.com` moves the copy of
++///   the release files (empty string is none — the default here: the official
++///   copy at `dl.chimneys.ai` carries the upstream DSH Go releases, and reading
++///   its manifest would offer an update this fork cannot install);
+ /// - `--dart-define=DSH_UPDATE_CHANNEL=run` locks the build to the public
+ ///   preview track (`dl.chimneys.ai/run/update.json`, no GitHub or mirrors);
+ /// - `--dart-define=DSH_BETA_CHANNEL_ORIGIN=https://example.com` moves the beta
+@@ -18,8 +22,8 @@
  ///   replaces the public GitHub accelerator list (empty string = none).
  library;
  
@@ -31872,6 +32145,17 @@ index bae404a..2697343 100644
  
  /// `releases/latest` of the REST API: tag, notes, assets with sizes and
  /// SHA-256 digests. Unauthenticated: 60 requests per hour per IP.
+@@ -148,7 +152,9 @@ const publicMirrors = [
+ ];
+ 
+ const _unset = '\u0000';
+-const _mirrorDefine = String.fromEnvironment('DSH_UPDATE_MIRROR', defaultValue: updateDownloadOrigin);
++// 我们自己的包只发在 updateRepo 的 GitHub release 里；上游那份 dl.chimneys.ai 的
++// update.json 写的是上游的版本号（例如 DSH Go 2.0.0），拿它比较会弹出装不上的“新版”。
++const _mirrorDefine = String.fromEnvironment('DSH_UPDATE_MIRROR', defaultValue: '');
+ const _feedDefine = String.fromEnvironment('DSH_UPDATE_FEED', defaultValue: _unset);
+ const _mirrorsDefine = String.fromEnvironment('DSH_UPDATE_MIRRORS', defaultValue: _unset);
+ const _channelDefine = String.fromEnvironment('DSH_UPDATE_CHANNEL');
 diff --git a/app/pubspec.yaml b/app/pubspec.yaml
 index d9ffe08..1ab4227 100644
 --- a/app/pubspec.yaml
