@@ -68,6 +68,14 @@ jobs:
             || { echo "stale patch: the gallery origin is measured before the keyboard settles"; exit 1; }
           grep -q "DSH_UPDATE_MIRROR', defaultValue: ''" app/lib/update/update_config.dart \
             || { echo "stale patch: the upstream update feed is back"; exit 1; }
+          grep -q 'if (name in CHANNEL_TOOLS) return null' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt \
+            || { echo "stale patch: channel tools are gated by the phone control switch again"; exit 1; }
+          grep -q 'channelWorker' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneCore.kt \
+            || { echo "stale patch: channel tools share the phone control worker again"; exit 1; }
+          grep -q 'fun confirmChannel' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneContracts.kt \
+            || { echo "stale patch: the channel confirmation needs a phone task again"; exit 1; }
+          grep -q 'private val legacyCore: PhoneCore' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt \
+            || { echo "stale patch: channelToolWork cannot reach legacyCore"; exit 1; }
           grep -q 'ExpandReveal(' app/lib/ui/phone/phone_widgets.dart \
             || { echo "stale patch: the fold animation is missing"; exit 1; }
           grep -q '_openedAt' app/lib/ui/chat/widgets/attachments.dart \
