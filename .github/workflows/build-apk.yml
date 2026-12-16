@@ -62,6 +62,12 @@ jobs:
             || { echo "stale patch: the root tool is filtered out of the list again"; exit 1; }
           grep -q 'unavailableTool?.invoke(name, false)' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/McpServer.kt \
             || { echo "stale patch: the list/call availability split is missing"; exit 1; }
+          grep -q 'if (channelTool) return channelToolWork' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneTaskSessions.kt \
+            || { echo "stale patch: channel tools still ride the phone task"; exit 1; }
+          grep -q '_settleLayout(context)' app/lib/ui/chat/widgets/attachments.dart \
+            || { echo "stale patch: the gallery origin is measured before the keyboard settles"; exit 1; }
+          grep -q "DSH_UPDATE_MIRROR', defaultValue: ''" app/lib/update/update_config.dart \
+            || { echo "stale patch: the upstream update feed is back"; exit 1; }
           grep -q 'ExpandReveal(' app/lib/ui/phone/phone_widgets.dart \
             || { echo "stale patch: the fold animation is missing"; exit 1; }
           grep -q '_openedAt' app/lib/ui/chat/widgets/attachments.dart \
