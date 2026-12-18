@@ -27666,7 +27666,7 @@ index 0000000..10207b8
 +      old.color != color || old.stroke != stroke || old.phase != phase || old.spin != spin;
 +}
 diff --git a/app/lib/ui/chat/widgets/attachments.dart b/app/lib/ui/chat/widgets/attachments.dart
-index 4359651..2d56890 100644
+index 4359651..db14451 100644
 --- a/app/lib/ui/chat/widgets/attachments.dart
 +++ b/app/lib/ui/chat/widgets/attachments.dart
 @@ -1,3 +1,6 @@
@@ -27762,7 +27762,7 @@ index 4359651..2d56890 100644
            behavior: HitTestBehavior.opaque,
            child: _ImagePlaceholder(size: box, aspect: aspect, failed: bytes.hasError),
          ),
-@@ -473,38 +480,235 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
+@@ -473,38 +480,253 @@ Future<void> openImageViewer(BuildContext context, ImageProvider image, {require
      openAttachmentGallery(context, [ViewerImage(name: name ?? '', image: image, heroTag: heroTag)]);
  
  /// Pictures of one draft/message, including stored pictures not loaded yet.
@@ -27798,9 +27798,6 @@ index 4359651..2d56890 100644
    FocusManager.instance.primaryFocus?.unfocus();
 -  return Navigator.of(context).push(
 -    PageRouteBuilder<void>(
--      opaque: false,
--      barrierColor: Colors.black.withValues(alpha: 0.92),
--      transitionDuration: AppMotion.of(context, AppMotion.standard),
 +  // 收键盘会把发送框整个挪到屏幕下面：缩略图的位置要等排版落定后再量，
 +  // 否则量到的是键盘还在时的旧位置（屏幕中间），放大就像从屏幕中心开始。
 +  await _settleLayout(context);
@@ -27831,7 +27828,10 @@ index 4359651..2d56890 100644
 +    chrome = null;
 +  }
 +  final route = _GalleryRoute(
-+      opaque: true,
++      // 透明叠在聊天页上：打开/返回的每一帧，图片周围透出的是聊天页，不是一整块黑底。
+       opaque: false,
+-      barrierColor: Colors.black.withValues(alpha: 0.92),
+-      transitionDuration: AppMotion.of(context, AppMotion.standard),
 +      // 不设 barrierColor：它会在第一帧就刷一层黑，那就是"黑一下"的来源。
 +      // 打开动画给足时间（几百毫秒），否则看不出速度变化。
 +      transitionDuration: const Duration(milliseconds: 420),
@@ -27846,26 +27846,40 @@ index 4359651..2d56890 100644
 +        onPage: (index) => page.value = index,
 +        entry: animation,
 +        origin: from,
-+      ),
+       ),
+-    ),
 +  );
 +  // 先 push：只有 install 之后路由才有 animation，之前取 route.animation! 会空指针，
 +  // 结果就是整个函数抛错、页面根本打不开（并被防重入锁死）。
 +  try {
 +  final pushed = navigator.push(route);
 +  final entry = OverlayEntry(
-+    builder: (ctx) => Positioned(
-+      top: _galleryTopInset + 6,
-+      left: 12,
-+      right: 12,
-+      child: SelectionContainer.disabled(
-+          child: _GalleryChrome(
++    builder: (ctx) {
++      final chrome = SelectionContainer.disabled(
++        child: _GalleryChrome(
 +          page: page,
 +          images: images,
 +          onClose: () => navigator.maybePop(),
 +        ),
-       ),
-     ),
-+    );
++      );
++      final anim = route.animation;
++      // 顶部按钮不抢在图片前面：打开动画后 40% 才淡入，返回动画一开始就淡出。
++      final row = anim == null
++          ? chrome
++          : AnimatedBuilder(
++              animation: anim,
++              builder: (_, child) {
++                final p = ((anim.value - 0.6) / 0.4).clamp(0.0, 1.0).toDouble();
++                return Opacity(
++                  opacity: p,
++                  child: Transform.translate(offset: Offset(0, -8 * (1 - p)), child: child),
++                );
++              },
++              child: chrome,
++            );
++      return Positioned(top: _galleryTopInset + 6, left: 12, right: 12, child: row);
++    },
++  );
 +  chrome = entry;
 +  overlay.insert(entry);
 +  return pushed.whenComplete(() {
@@ -27980,6 +27994,10 @@ index 4359651..2d56890 100644
 +  }
 +}
 +
++/// 背景层（黑底 / 模糊原图）跟着路由同一条动画淡入淡出，不抢先出现。
++Widget _galleryFade(Animation<double>? entry, Widget child) =>
++    entry == null ? child : FadeTransition(opacity: entry, child: child);
++
  class _ImageViewerState extends State<_ImageViewer> {
 +  /// 打开这一页的时刻：用来吃掉"点开时那一下"的点击。
 +  final DateTime _openedAt = DateTime.now();
@@ -28008,7 +28026,7 @@ index 4359651..2d56890 100644
    Future<ImageProvider> _image(int index) => _loads.putIfAbsent(index, () async {
      final item = widget.images[index];
      return item.image ?? await item.load!();
-@@ -533,7 +737,10 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -533,7 +755,10 @@ class _ImageViewerState extends State<_ImageViewer> {
    Widget _picture(BuildContext context, int index) {
      Widget picture = FutureBuilder<ImageProvider>(
        future: _image(index),
@@ -28020,7 +28038,7 @@ index 4359651..2d56890 100644
        builder: (context, snapshot) {
          if (snapshot.hasError) return _placeholder(index, failed: true);
          final image = snapshot.data;
-@@ -543,86 +750,71 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -543,86 +768,76 @@ class _ImageViewerState extends State<_ImageViewer> {
              key: ValueKey('attachment-gallery-image-$index'),
              image: image,
              fit: BoxFit.contain,
@@ -28049,17 +28067,18 @@ index 4359651..2d56890 100644
      return Theme(
        data: buildDarkTheme(accent: DshSurfaces.of(context).accent, glassBlur: DshSurfaces.of(context).blurEnabled),
        child: Scaffold(
--        backgroundColor: Colors.transparent,
-+        backgroundColor: Colors.black,
++        // 透明：图片缩放时周围透出的是聊天页，背景层自己按动画淡入淡出。
+         backgroundColor: Colors.transparent,
          body: AnnotatedRegion<SystemUiOverlayStyle>(
            value: SystemUiOverlayStyle.light.copyWith(
              statusBarColor: Colors.transparent,
              systemNavigationBarColor: Colors.transparent,
            ),
-+          // 模糊底铺满全屏（不参与缩放），图片自己从 0.55 放大到 1 并轻微上移：
-+          // 这样缩放时四周是图的模糊版，不会露黑，也不会透出聊天页。
++          // 模糊底铺满全屏（不参与缩放），图片自己从缩略图位置放大到全屏；
++          // 黑底和图、模糊底和图片同一条动画：不在第一帧就整屏盖住聊天页。
            child: Stack(
              children: [
++              Positioned.fill(child: _galleryFade(widget.entry, const ColoredBox(color: Colors.black))),
                Positioned.fill(
 -                child: ImagePager(
 -                  itemCount: widget.images.length,
@@ -28068,17 +28087,20 @@ index 4359651..2d56890 100644
 -                  onPageChanged: (page) => setState(() => _page = page),
 -                  onTap: () => Navigator.of(context).maybePop(),
 -                  onLongPress: _menu,
-+                child: FutureBuilder<ImageProvider>(
-+                  future: _image(_page),
-+                  initialData: _page == widget.initialPage ? widget.firstProvider : null,
-+                  builder: (context, snapshot) {
-+                    final provider = snapshot.data;
-+                    if (provider == null) return const SizedBox.shrink();
-+                    return ImageFiltered(
-+                      imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 28, tileMode: TileMode.clamp),
-+                      child: Image(image: provider, fit: BoxFit.cover, gaplessPlayback: true),
-+                    );
-+                  },
++                child: _galleryFade(
++                  widget.entry,
++                  FutureBuilder<ImageProvider>(
++                    future: _image(_page),
++                    initialData: _page == widget.initialPage ? widget.firstProvider : null,
++                    builder: (context, snapshot) {
++                      final provider = snapshot.data;
++                      if (provider == null) return const SizedBox.shrink();
++                      return ImageFiltered(
++                        imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 28, tileMode: TileMode.clamp),
++                        child: Image(image: provider, fit: BoxFit.cover, gaplessPlayback: true),
++                      );
++                    },
++                  ),
                  ),
                ),
 -              Positioned(
@@ -28147,7 +28169,7 @@ index 4359651..2d56890 100644
                  ),
                ),
              ],
-@@ -632,3 +824,62 @@ class _ImageViewerState extends State<_ImageViewer> {
+@@ -632,3 +847,62 @@ class _ImageViewerState extends State<_ImageViewer> {
      );
    }
  }
