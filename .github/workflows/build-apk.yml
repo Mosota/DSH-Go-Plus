@@ -104,7 +104,7 @@ jobs:
             || { echo "stale patch: the plugin overlay containment fix is missing"; exit 1; }
           grep -q 'mask-image: none !important' app/assets/web/dsh_web_phone.css \
             || { echo "stale patch: the titleCluster mask fix is missing"; exit 1; }
-          grep -q 'nav[class*="_panelList"]' app/assets/web/dsh_web_handle.js \
+          grep -qF 'nav[class*="_panelList"]' app/assets/web/dsh_web_handle.js \
             || { echo "stale patch: the sidebar handle row is missing"; exit 1; }
           grep -q 'dsh-app-handle' app/assets/web/dsh_web_handle.js \
             || { echo "stale patch: the in-page handle bridge is missing"; exit 1; }
