@@ -477,7 +477,7 @@ index 909b5ba..555c8b1 100644
      fun handoff(reason: String, timeoutMs: Long): HandoffResult
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
-index 0ad377c..09868fc 100644
+index 0ad377c..d6dc29f 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt
 @@ -31,12 +31,14 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
@@ -584,7 +584,7 @@ index 0ad377c..09868fc 100644
          if (name != PhoneToolCatalog.TASK) return null
          val selection = try { flutterPrefs.getString(OPERATOR_MODEL_KEY, null) } catch (_: ClassCastException) { null }
          return if (PhoneToolCatalog.hasOperatorModel(selection)) null else PhoneOperatorBridge.unavailable()
-@@ -469,7 +523,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -469,7 +523,13 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          PhoneRegistry.controlListener = this
          PhoneRegistry.unlocks = { policies().unlocks }
          // Never enter registry from a BackgroundControl callback's ownership monitor.
@@ -594,29 +594,20 @@ index 0ad377c..09868fc 100644
 +                sessions.backgroundCapacityChanged()
 +                // The channel and 手机操控 are separate switches: keep-alive follows the channel.
 +                KeepAliveGuard.onChannelChanged(app)
-+                // A task may have started: resume a 虚拟屏 preview paused by 全局省电.
-+                VscreenOverlayService.wake(app)
 +            }
 +        }
          background.onPreviewChanged = { main.post { preview.refresh() } }
          background.localOcrAllowed = { target ->
              isEnabled() && !isLocked() && target.packageName != app.packageName &&
-@@ -487,6 +549,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -487,6 +547,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                  }
              })
          }
-+        // 全局省电: the status ticker only refreshes the card; 2 s of it costs more than it shows.
-+        // 省电 15 s / 保活省电 5 s / 正常 2 s。
-+        val tickSeconds = when {
-+            io.github.ccch1mneyyy.dsh_app.runtime.PowerSaver.enabled -> 15L
-+            io.github.ccch1mneyyy.dsh_app.runtime.KeepAliveGuard.economyEnabled(app) -> 5L
-+            else -> 2L
-+        }
-+        ticker.scheduleWithFixedDelay({ tick() }, tickSeconds, tickSeconds, TimeUnit.SECONDS)
++        ticker.scheduleWithFixedDelay({ tick() }, 2L, 2L, TimeUnit.SECONDS)
          // The app's start: a force stop took the accessibility service out of the settings.
          cleanupIo.execute { taskJournal.load(); emitStatus() }
          ticker.execute {
-@@ -499,6 +569,107 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -499,6 +560,107 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      fun isEnabled(): Boolean = switchedOn(app)
  
@@ -724,7 +715,7 @@ index 0ad377c..09868fc 100644
      /** Off stops control tasks after any in-flight keeper settings write; diagnostics keeps its transport.
       * On needs an engine restart (the UI does it); the rebind gap never holds this switch.
       */
-@@ -573,8 +744,9 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -573,8 +735,9 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      // ── Engine lifecycle (RuntimeController's worker thread) ───────────────────────
  
      /**
@@ -736,7 +727,7 @@ index 0ad377c..09868fc 100644
       */
      fun prepareLaunch(rootfs: File, safe: Boolean, log: (String) -> Unit): Boolean {
          logger = log
-@@ -680,6 +852,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -680,6 +843,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          displaySelection.clear()
          PhoneRegistry.overlayGate?.clearStatus { /* Stale displayed status only. */ }
          core.worker.retire()
@@ -745,7 +736,7 @@ index 0ad377c..09868fc 100644
          refreshScreenOff()
      }
  
-@@ -1003,6 +1177,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1003,6 +1168,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      fun appDetailsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
  
@@ -774,13 +765,8 @@ index 0ad377c..09868fc 100644
      /** Debug probe only. The worker builds values; only the successful caller may persist them. */
      internal fun collectNavigationMaterial(driver: io.github.ccch1mneyyy.dsh_app.phone.a11y.MainScreenDriver,
                                            seq: Int, publish: (ByteArray) -> Unit) {
-@@ -1136,8 +1332,28 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
- 
-     /** Called only on ticker: complete sampling and revision assignment cannot interleave. */
+@@ -1138,6 +1325,23 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      private fun captureStatus(): Map<String, Any?> {
-+        // 任务在跑才持锁: the phone layer knows when a task starts and ends, so it drives the
-+        // runtime's wake lock instead of leaving it held through hours of idle time.
-+        runCatching { DshService.setBusy(null, tasks.snapshot().active) }
          val value = linkedMapOf<String, Any?>(
              "enabled" to isEnabled(),
 +            "shellAllowed" to shellAllowed(),
@@ -803,7 +789,7 @@ index 0ad377c..09868fc 100644
              "bridgeListening" to bridge.listening,
              "a11y" to linkedMapOf("enabled" to a11yEnabledInSettings(), "serviceConnected" to (PhoneRegistry.mainDriver != null)),
              "overlay" to (PhoneRegistry.overlayGate != null),
-@@ -1400,8 +1616,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1400,8 +1604,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
  
      override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? {
          if (screen != PhoneScreen.BACKGROUND) return null
@@ -814,7 +800,7 @@ index 0ad377c..09868fc 100644
      }
  
      override fun a11yState(): A11yState = when {
-@@ -1413,11 +1629,52 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1413,11 +1617,52 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
      override fun backgroundUnavailable(): String {
          val reason = (backgroundStatus()["reason"] as? String)?.let { "（$it）" } ?: ""
          // l10n:keep agent stop reason
@@ -868,7 +854,7 @@ index 0ad377c..09868fc 100644
      override fun androidShell(): PhoneShellExecutor = PhoneShellExecutor { ownerId, command, timeoutMs, live, confirm ->
          shell.execute(ownerId, command, timeoutMs, live, confirm)
      }
-@@ -1455,6 +1712,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
+@@ -1455,6 +1700,19 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
          internal val keeperSwitchLock = Any()
          private const val K_POLICIES = "policies"
          private const val K_TCP_FALLBACK = "tcpFallback"
@@ -7725,14 +7711,10 @@ index e6c5a05..4b105d9 100644
          }
          val tool = toolName(name)
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhonePlugin.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhonePlugin.kt
-index a8a3fd9..19289fd 100644
+index a8a3fd9..2da726f 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhonePlugin.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhonePlugin.kt
-@@ -16,9 +16,12 @@ import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillReplaySelections
- import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillReplayApps
- import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTraceSelfCheck
- import io.github.ccch1mneyyy.dsh_app.runtime.RuntimeController
-+import io.github.ccch1mneyyy.dsh_app.runtime.KeepAliveGuard
+@@ -19,6 +19,8 @@ import io.github.ccch1mneyyy.dsh_app.runtime.RuntimeController
  import io.github.ccch1mneyyy.dsh_app.runtime.PhoneSkillBundleReader
  import io.github.ccch1mneyyy.dsh_app.phone.a11y.OverlayPrefs
  import io.github.ccch1mneyyy.dsh_app.notify.LiveActivity
@@ -7741,7 +7723,7 @@ index a8a3fd9..19289fd 100644
  import io.github.ccch1mneyyy.dsh_app.phone.background.PrivilegedActionGate
  import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTraceChannel
  import io.flutter.embedding.engine.plugins.FlutterPlugin
-@@ -29,6 +32,7 @@ import io.flutter.plugin.common.MethodCall
+@@ -29,6 +31,7 @@ import io.flutter.plugin.common.MethodCall
  import io.flutter.plugin.common.MethodChannel
  import io.flutter.plugin.common.PluginRegistry
  import java.util.concurrent.Executors
@@ -7749,7 +7731,7 @@ index a8a3fd9..19289fd 100644
  
  /**
   * Flutter bridge for phone control: MethodChannel `dsh/phone`, EventChannel `dsh/phone/events`.
-@@ -261,6 +265,20 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
+@@ -261,6 +264,20 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
  
      override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
          if (companion.handle(call, result)) return
@@ -7770,7 +7752,7 @@ index a8a3fd9..19289fd 100644
          when (call.method) {
              "companionScreenState" -> {
                  val args = call.arguments as? Map<*, *>
-@@ -277,8 +295,6 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
+@@ -277,8 +294,6 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                  val backend = args?.get("backend") as? String
                  if (args?.keys != setOf("enabled", "backend") || enabled == null || backend !in setOf("shizuku", "adb")) {
                      result.success(mapOf("ok" to false, "errorCode" to "invalidArguments"))
@@ -7779,7 +7761,7 @@ index a8a3fd9..19289fd 100644
                  } else async(result, shortControl = true) { control.shell.configure(enabled, backend!!) }
              }
              "androidShellRequestPermission" -> async(result) { control.shell.requestShizukuPermission() }
-@@ -368,6 +384,62 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
+@@ -368,6 +383,57 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
              "openAccessibilitySettings" -> result.success(startActivity(control.accessibilitySettingsIntent()))
              "openAppDetails" -> result.success(startActivity(control.appDetailsIntent()))
              "testScreen" -> async(result) { control.testScreen() }
@@ -7834,15 +7816,10 @@ index a8a3fd9..19289fd 100644
 +                VscreenBallPrefs.write(appContext, call.arguments as? Map<*, *>)
 +                result.success(mapOf("ok" to true))
 +            }
-+            // 息屏保活: three switches, stored natively so the service and watchdog see them.
-+            "keepAlivePrefs" -> result.success(KeepAliveGuard.prefs(appContext))
-+            "setKeepAlivePrefs" -> async(result) {
-+                KeepAliveGuard.writePrefs(appContext, call.arguments as? Map<*, *> ?: emptyMap<Any?, Any?>())
-+            }
              "setBackgroundMode" -> {
                  val mode = call.argument<String>("mode") ?: "off"
                  control.stopSelfChecks()
-@@ -609,6 +681,10 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
+@@ -609,6 +675,10 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
      private fun cancelledSelection(): Map<String, Any?> =
          mapOf("ok" to false, "reason" to AppStrings.get(appContext, R.string.background_selection_cancelled))
  
@@ -16401,10 +16378,10 @@ index 0000000..c4bf11b
 +}
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/overlay/VscreenOverlayService.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/overlay/VscreenOverlayService.kt
 new file mode 100644
-index 0000000..4e3f87c
+index 0000000..ada56e8
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/overlay/VscreenOverlayService.kt
-@@ -0,0 +1,1477 @@
+@@ -0,0 +1,1451 @@
 +package io.github.ccch1mneyyy.dsh_app.phone.overlay
 +
 +import io.github.ccch1mneyyy.dsh_app.phone.PhoneControl
@@ -16468,7 +16445,6 @@ index 0000000..4e3f87c
 +import io.github.ccch1mneyyy.dsh_app.phone.a11y.dpf
 +import io.github.ccch1mneyyy.dsh_app.phone.a11y.softShadow
 +import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundControl
-+import io.github.ccch1mneyyy.dsh_app.runtime.PowerSaver
 +import java.util.Arrays
 +import java.util.concurrent.Executors
 +import kotlin.math.min
@@ -16535,9 +16511,8 @@ index 0000000..4e3f87c
 +    /** The wait before the next frame: quick while something moves, slow while nothing does. */
 +    private var pollMs = FAST_MS
 +
-+    /** 全局省电: previews are a mirror, not the work — look less often when the CPU is rationed. */
-+    private fun fastMs(): Long = if (PowerSaver.enabled) FAST_MS * 4 else FAST_MS
-+    private fun slowMs(): Long = if (PowerSaver.enabled) SLOW_MS * 3 else SLOW_MS
++    private fun fastMs(): Long = FAST_MS
++    private fun slowMs(): Long = SLOW_MS
 +
 +    /** The last frame's rough signature, [NO_FRAME] when none was there: two alike slow the poll. */
 +    private var lastSig = NO_FRAME
@@ -16554,22 +16529,12 @@ index 0000000..4e3f87c
 +    /** The glide to the screen edge after a drag was dropped near one. */
 +    private var glide: ValueAnimator? = null
 +
-+    @Suppress("DEPRECATION")
-+    private val wakeReceiver = object : android.content.BroadcastReceiver() {
-+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
-+            if (intent?.action == ACTION_WAKE && PowerSaver.enabled) resumePoll()
-+        }
-+    }
-+
 +    override fun onBind(intent: Intent?): IBinder? = null
 +
 +    override fun onCreate() {
 +        super.onCreate()
 +        live = true
-+        PowerSaver.refresh(this)
 +        windows = getSystemService(WindowManager::class.java)
-+        @Suppress("DEPRECATION")
-+        runCatching { registerReceiver(wakeReceiver, android.content.IntentFilter(ACTION_WAKE)) }
 +    }
 +
 +    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -16593,7 +16558,6 @@ index 0000000..4e3f87c
 +
 +    override fun onDestroy() {
 +        live = false
-+        runCatching { unregisterReceiver(wakeReceiver) }
 +        available = null
 +        showing = false
 +        saveWin()
@@ -17267,9 +17231,6 @@ index 0000000..4e3f87c
 +        if (decoded == null) {
 +            noteFrame(NO_FRAME)
 +            noTarget(reasonText(frame))
-+            // 全局省电: nothing to show means no reason to keep waking the channel. The ⟳ button,
-+            // reopening the window, or a task starting ([wake]) resumes the poll.
-+            if (PowerSaver.enabled) pausePoll()
 +            return
 +        }
 +        noteFrame(signature(bytes))
@@ -17459,16 +17420,6 @@ index 0000000..4e3f87c
 +        private const val BALL_WAIT_MS = 500L
 +        private const val HINT_MS = 180L
 +        private const val PICTURE_MS = 160L
-+
-+        /** A task started or the app changed state: resume a poll paused by 全局省电. */
-+        const val ACTION_WAKE = "io.github.ccch1mneyyy.dsh_app.VSCREEN_WAKE"
-+
-+
-+        fun wake(context: android.content.Context) {
-+            runCatching {
-+                context.sendBroadcast(android.content.Intent(ACTION_WAKE).setPackage(context.packageName))
-+            }
-+        }
 +
 +        private const val TITLE = "虚拟屏"
 +
@@ -18208,10 +18159,10 @@ index c0b5247..7a97bda 100644
              null
          }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
-index 1c0f371..03a3374 100644
+index 1c0f371..3d67f31 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt
-@@ -29,16 +29,65 @@ class DshService : Service() {
+@@ -29,16 +29,46 @@ class DshService : Service() {
      private val protection by lazy { AndroidBackgroundProtection.get(this) }
      private var locationForeground = false
      private var wakeLock: PowerManager.WakeLock? = null
@@ -18224,13 +18175,8 @@ index 1c0f371..03a3374 100644
 +    private val keepAliveHandler = Handler(Looper.getMainLooper())
 +    private val keepAliveTick = object : Runnable {
 +        override fun run() {
-+            if (KeepAliveGuard.keepAliveEnabled(this@DshService)) {
-+                KeepAliveGuard.startAsync(this@DshService, running)
-+            }
-+            // 省电 vs 保活 的唯一冲突点就在这里：这条 tick 会经特权通道做 IO，
-+            // 60 秒一次会把刚放掉的 CPU 又叫醒。省电开着就拉到 10 分钟。
-+            val every = if (KeepAliveGuard.globalPowerSaver(this@DshService)) 600_000L else 60_000L
-+            keepAliveHandler.postDelayed(this, every)
++            KeepAliveGuard.startAsync(this@DshService, running)
++            keepAliveHandler.postDelayed(this, 60_000)
 +        }
 +    }
  
@@ -18239,23 +18185,10 @@ index 1c0f371..03a3374 100644
 +    override fun onCreate() {
 +        super.onCreate()
 +        live = this
-+        // 息屏保活 + 省电（重置版）: 由 PowerPolicy 决定占不占 CPU。
-+        interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
-+        runCatching {
-+            registerReceiver(screenReceiver, android.content.IntentFilter().apply {
-+                addAction(Intent.ACTION_SCREEN_ON)
-+                addAction(Intent.ACTION_SCREEN_OFF)
-+            })
-+        }
 +        settleWakeLock()
-+        PowerSaver.refresh(this)
 +        KeepAliveGuard.startAsync(this, isRunning)
 +        // The channel may come up after this service: retry quietly once a minute.
 +        keepAliveHandler.postDelayed(keepAliveTick, 60_000)
-+        // 省电判据要用"App 是否在前台"：这里自己注册一次，不依赖手机操控是否开过。
-+        runCatching<Unit> {
-+            io.github.ccch1mneyyy.dsh_app.phone.AppVisibility.register(application)
-+        }
 +    }
 +
 +    override fun onTaskRemoved(rootIntent: Intent?) {
@@ -18265,7 +18198,6 @@ index 1c0f371..03a3374 100644
 +    }
 +
      override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-+        // 任务进行时保持后台运行: 占不占 CPU 交给 PowerPolicy（省电开启时按空闲程度放锁）。
 +        settleWakeLock()
          val controller = RuntimeController.get(this)
 +        // 息屏保活: while the engine is up the service is never left without its foreground
@@ -18277,7 +18209,7 @@ index 1c0f371..03a3374 100644
          when (intent?.action) {
              ACTION_INSTALL -> if (!controller.rootMaintenanceBlocksRuntime()) {
                  protection.detach(this)
-@@ -106,6 +155,8 @@ class DshService : Service() {
+@@ -106,6 +136,8 @@ class DshService : Service() {
                      if (controller.stopProcess(expected, intent.getStringExtra(EXTRA_STOP_OWNER))) {
                          protection.detach(this)
                          running = false
@@ -18286,7 +18218,7 @@ index 1c0f371..03a3374 100644
                          stopForegroundCompat()
                      }
                  }
-@@ -116,6 +167,8 @@ class DshService : Service() {
+@@ -116,6 +148,8 @@ class DshService : Service() {
                  foreground(notification)
                  running = true
                  protection.attach(this)
@@ -18295,7 +18227,7 @@ index 1c0f371..03a3374 100644
                  acquireWakeLock()
                  registerNetworkCallback(controller)
                  logBackgroundPolicy(controller)
-@@ -128,12 +181,18 @@ class DshService : Service() {
+@@ -128,12 +162,17 @@ class DshService : Service() {
          }
          // A newer accepted command may still be waiting for onStartCommand, including a no-op stop.
          if (!running && installSink == null) stopSelf(startId)
@@ -18305,7 +18237,6 @@ index 1c0f371..03a3374 100644
  
      override fun onDestroy() {
          protection.detach(this)
-+        runCatching { unregisterReceiver(screenReceiver) }
 +        live = null
 +        keepAliveHandler.removeCallbacks(keepAliveTick)
          running = false
@@ -18314,72 +18245,27 @@ index 1c0f371..03a3374 100644
          installSink?.let { RuntimeController.get(this).removeSink(it) }
          installSink = null
          networkWatch?.let { RuntimeController.get(this).onNetworkWatchStopped(it) }
-@@ -202,21 +261,90 @@ class DshService : Service() {
+@@ -202,6 +241,14 @@ class DshService : Service() {
          controller.note(line)
      }
  
-+    /** 省电开关或前台状态变了，别等下一次事件才放锁。 */
-+    private val recheck = Runnable { settleWakeLock() }
-+
-+    /** 屏幕是否亮着（熄屏时再排一次宽限后的重算）。 */
-+    @Volatile private var interactive = true
-+
-+    /** 进入空闲的起点（0 = 当前不算空闲）。由 [PowerPolicy.nextIdleSince] 维护。 */
-+    private var idleSince = 0L
-+
-+    private val screenReceiver = object : android.content.BroadcastReceiver() {
-+        override fun onReceive(context: Context?, intent: Intent?) {
-+            when (intent?.action) {
-+                Intent.ACTION_SCREEN_ON -> {
-+                    interactive = true
-+                    settleWakeLock()
-+                }
-+                Intent.ACTION_SCREEN_OFF -> {
-+                    interactive = false
-+                    settleWakeLock()
-+                    // 空闲满宽限之后要再放一次锁：熄屏那一刻的信号可能刚刚过期。
-+                    keepAliveHandler.postDelayed({ settleWakeLock() }, KeepAliveGuard.powerSaverGraceMs(this@DshService) + 5_000)
-+                }
-+            }
-+        }
-+    }
-+
 +    /**
-+     * 省电（重置版）: 按 [PowerPolicy] 决定占不占 CPU。**从不暂停或结束引擎进程**，
-+     * 只释放唤醒锁让系统能休眠。
++     * 引擎在跑（或正在安装）就一直占住 CPU：后台的模型输出与工具调用不停顿，切回前台时
++     * 引擎也不用重启。只在引擎停下或服务销毁时放锁。
 +     */
 +    private fun settleWakeLock() {
-+        val now = System.currentTimeMillis()
-+        // 省电等级 > 0（省电或极致省电）时才把重算间隔拉长。
-+        val saving = KeepAliveGuard.economyEnabled(this) || KeepAliveGuard.globalPowerSaver(this)
-+        val starting = !running
-+        idleSince = PowerPolicy.nextIdleSince(idleSince, starting, busy, now)
-+        val keep = PowerPolicy.keepCpu(starting, busy, idleSince, now, KeepAliveGuard.powerSaverGraceMs(this))
-+        if (keep) acquireWakeLock() else releaseWakeLock()
-+        keepAliveHandler.removeCallbacks(recheck)
-+        keepAliveHandler.postDelayed(recheck, if (saving) PowerPolicy.RECHECK_MS else 30_000)
++        if (running || installSink != null) acquireWakeLock() else releaseWakeLock()
 +    }
 +
      private fun acquireWakeLock() {
-+        // 任务进行时保持后台运行 off: no privileged wake lock at all; the foreground service
-+        // still keeps the engine up while the app is alive (upstream behaviour).
-+        if (!KeepAliveGuard.keepAliveEnabled(this)) {
-+            wakeLock?.let { if (it.isHeld) it.release() }
-+            wakeLock = null
-+            return
-+        }
          if (wakeLock?.isHeld == true) return
          val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-+        // No timeout: released as soon as the last task ends (setBusy) or the switch goes off.
-         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dsh-app:runtime").apply {
-             setReferenceCounted(false)
-             acquire()
+@@ -211,6 +258,14 @@ class DshService : Service() {
          }
      }
  
 +    /**
-+     * 空闲时放锁: the wake lock is held only while a phone/agent task is running. Idle time is
-+     * covered by the shell-uid watchdog, which keeps ticking even when this app is frozen.
++     * 放锁：只有引擎停下或服务销毁才放。
 +     */
 +    private fun releaseWakeLock() {
 +        runCatching { wakeLock?.let { if (it.isHeld) it.release() } }
@@ -18389,23 +18275,7 @@ index 1c0f371..03a3374 100644
      private fun stopForegroundCompat() {
          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE)
          else @Suppress("DEPRECATION") stopForeground(true)
-     }
- 
-     companion object {
-+        @Volatile
-+        private var busy = false
-+
-+        /** Called by the phone layer whenever a task starts or ends. */
-+        fun setBusy(service: DshService?, value: Boolean) {
-+            busy = value
-+            val svc = service ?: live ?: return
-+            svc.keepAliveHandler.post { svc.settleWakeLock() }
-+        }
-+
-         const val ACTION_INSTALL = "io.github.ccch1mneyyy.dsh_app.INSTALL"
-         const val ACTION_INSTALL_DONE = "io.github.ccch1mneyyy.dsh_app.INSTALL_DONE"
-         const val ACTION_START = "io.github.ccch1mneyyy.dsh_app.START"
-@@ -309,10 +437,19 @@ class DshService : Service() {
+@@ -309,10 +364,13 @@ class DshService : Service() {
                  .setContentIntent(openApp(context, NOTIFICATION_ID))
                  .setOngoing(true)
                  .setOnlyAlertOnce(true)
@@ -18416,16 +18286,10 @@ index 1c0f371..03a3374 100644
          private val notificationMain = Handler(Looper.getMainLooper())
          @Volatile private var running = false
 +        @Volatile private var live: DshService? = null
-+
-+        /** 保持后台运行 / 保活时省电 changed: re-evaluate the wake lock without restarting the engine. */
-+        fun refreshKeepAlive(context: Context) {
-+            val svc = live ?: return
-+            svc.settleWakeLock()
-+        }
  
          /**
           * A line about the voice model download (texts come from Dart, in the app's language): shown
-@@ -401,6 +538,8 @@ class DshService : Service() {
+@@ -401,6 +459,8 @@ class DshService : Service() {
                  .setContentTitle(PhoneNotificationMarker.label(AppStrings.APP_NAME))
                  .setContentText(phoneLine ?: voice ?: text)
                  .setOngoing(true)
@@ -18610,10 +18474,10 @@ index fdd46a7..a610b08 100644
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt
 new file mode 100644
-index 0000000..4c8e694
+index 0000000..4a0c834
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,181 @@
 +package io.github.ccch1mneyyy.dsh_app.runtime
 +
 +import android.content.Context
@@ -18637,83 +18501,32 @@ index 0000000..4c8e694
 + */
 +object KeepAliveGuard {
 +    private const val TAG = "DshKeepAlive"
-+    private const val PREFS = "dsh_keepalive"
-+    private const val K_ENABLED = "keepAliveEnabled"
-+    private const val K_ECONOMY = "keepAliveEconomy"
-+    private const val K_GLOBAL_SAVER = "globalPowerSaver"
-+    private const val K_GRACE_SECONDS = "powerSaverGraceSeconds"
 +    const val PKG = "io.github.mosota.dshgo"
 +    private const val SERVICE = "$PKG/io.github.ccch1mneyyy.dsh_app.runtime.DshService"
++    private const val WATCH_SECONDS = 60
 +
 +    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-keepalive").apply { isDaemon = true } }
 +    @Volatile private var lastInterval = -1
 +    @Volatile private var lastAttempt = 0L
 +    @Volatile private var lastExempt = 0L
 +
-+    fun keepAliveEnabled(context: Context): Boolean = pref(context).getBoolean(K_ENABLED, true)
-+    fun economyEnabled(context: Context): Boolean = pref(context).getBoolean(K_ECONOMY, true)
-+    fun globalPowerSaver(context: Context): Boolean = pref(context).getBoolean(K_GLOBAL_SAVER, false)
-+
-+    /** 全局省电的宽限：任务结束后再占住 CPU 多久（秒，0–3600，默认 60）。 */
-+    fun powerSaverGraceSeconds(context: Context): Int =
-+        pref(context).getInt(K_GRACE_SECONDS, 60).coerceIn(0, 3600)
-+
-+    fun powerSaverGraceMs(context: Context): Long = powerSaverGraceSeconds(context) * 1000L
-+
-+    /** The watchdog's probe interval: global saver wins, then economy, then the normal 60 s. */
-+    fun watchSeconds(context: Context): Int = when {
-+        globalPowerSaver(context) -> 600
-+        economyEnabled(context) -> 300
-+        else -> 60
-+    }
-+
-+    fun prefs(context: Context): Map<String, Any?> = mapOf(
-+        "ok" to true,
-+        "keepAliveEnabled" to keepAliveEnabled(context),
-+        "keepAliveEconomy" to economyEnabled(context),
-+        "globalPowerSaver" to globalPowerSaver(context),
-+        "powerSaverGraceSeconds" to powerSaverGraceSeconds(context),
-+        "watchSeconds" to watchSeconds(context),
-+        "watchdogRunning" to (readPid(context) != null),
-+    )
-+
-+    /** Dart's `keepAlivePrefs` / `setKeepAlivePrefs`: store, then apply or undo at once. */
-+    fun writePrefs(context: Context, args: Map<*, *>): Map<String, Any?> {
-+        val app = context.applicationContext
-+        val edit = pref(app).edit()
-+        (args[K_ENABLED] as? Boolean)?.let { edit.putBoolean(K_ENABLED, it) }
-+        (args[K_ECONOMY] as? Boolean)?.let { edit.putBoolean(K_ECONOMY, it) }
-+        (args[K_GLOBAL_SAVER] as? Boolean)?.let { edit.putBoolean(K_GLOBAL_SAVER, it) }
-+        (args[K_GRACE_SECONDS] as? Number)?.let { edit.putInt(K_GRACE_SECONDS, it.toInt().coerceIn(0, 3600)) }
-+        edit.apply()
-+        PowerSaver.refresh(app)
-+        DshService.refreshKeepAlive(app)
-+        if (keepAliveEnabled(app)) startAsync(app, DshService.isRunning) else stopAsync(app, revoke = true)
-+        return prefs(app)
-+    }
-+
 +    /** Called on service create/start and when the app comes back to the foreground. */
 +    fun startAsync(context: Context, engineRunning: Boolean) {
 +        val app = context.applicationContext
-+        if (!keepAliveEnabled(app)) {
-+            stopAsync(app, revoke = true)
-+            return
-+        }
 +        worker.execute { runCatching { startNow(app, engineRunning) }.onFailure { Log.i(TAG, "start skipped: ${it.javaClass.simpleName}") } }
 +    }
 +
 +    /** A status change (channel ready / gone). Channel gone must also stop the watchdog. */
 +    fun onChannelChanged(context: Context) {
 +        val app = context.applicationContext
-+        PowerSaver.refresh(app)
 +        // Status changes can arrive in bursts; one probe per two seconds is plenty.
 +        val now = System.currentTimeMillis()
 +        if (now - lastAttempt < 2_000) return
 +        lastAttempt = now
-+        if (!keepAliveEnabled(app)) stopAsync(app, revoke = true) else startAsync(app, DshService.isRunning)
++        startAsync(app, DshService.isRunning)
 +    }
 +
-+    /** Explicit stop (user turned 保持后台运行 off, or stopped the engine): kill + revoke. */
++    /** The engine was stopped on purpose: kill the watchdog and revoke the exemptions. */
 +    fun stopAsync(context: Context, revoke: Boolean = true) {
 +        val app = context.applicationContext
 +        worker.execute { runCatching { stopNow(app, revoke) } }
@@ -18751,10 +18564,9 @@ index 0000000..4c8e694
 +            stopWatchdog(app, bg)
 +            return
 +        }
-+        val interval = watchSeconds(app)
-+        if (readPid(app) != null && pidAlive(app, bg) && lastInterval == interval) return
++        if (readPid(app) != null && pidAlive(app, bg) && lastInterval == WATCH_SECONDS) return
 +        stopWatchdog(app, bg)
-+        startWatchdog(app, bg, interval)
++        startWatchdog(app, bg, WATCH_SECONDS)
 +    }
 +
 +    private fun stopNow(app: Context, revoke: Boolean) {
@@ -18808,10 +18620,7 @@ index 0000000..4c8e694
 +            "cmd appops set $PKG RUN_IN_BACKGROUND allow",
 +            "am set-standby-bucket $PKG active",
 +        )
-+        // 省电时 explicitly does not ask for a performance mode.
-+        if (!economyEnabled(app) && !globalPowerSaver(app)) {
-+            commands += "cmd power set-fixed-performance-mode-enabled true"
-+        }
++        commands += "cmd power set-fixed-performance-mode-enabled true"
 +        for (cmd in commands) okTwice(bg, cmd)
 +    }
 +
@@ -18841,8 +18650,6 @@ index 0000000..4c8e694
 +        return out.lineSequence().mapNotNull { it.trim().toIntOrNull() }.lastOrNull()
 +    }
 +
-+    private fun pref(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-+
 +    private fun dir(context: Context): File = File(context.filesDir, "runtime").apply { mkdirs() }
 +    private fun pidFile(context: Context) = File(dir(context), "keepalive.pid")
 +    private fun readPid(context: Context): Int? = runCatching { pidFile(context).readText().trim().toInt() }.getOrNull()
@@ -18852,18 +18659,6 @@ index 0000000..4c8e694
 +        File(runCatching { context.getExternalFilesDir(null) }.getOrNull() ?: context.filesDir, "keepalive.on")
 +}
 +
-+/**
-+ * 全局省电 as seen by the services: no animation decision is made here (性能 settings own that),
-+ * only frame polling and log verbosity read this.
-+ */
-+object PowerSaver {
-+    @Volatile var enabled: Boolean = false
-+        private set
-+
-+    fun refresh(context: Context) {
-+        enabled = runCatching { KeepAliveGuard.globalPowerSaver(context) }.getOrDefault(false)
-+    }
-+}
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PhoneStorage.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PhoneStorage.kt
 index 3b9544f..c631220 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PhoneStorage.kt
@@ -18877,70 +18672,11 @@ index 3b9544f..c631220 100644
      }
  
      /** `/root/手机存储` → `/sdcard` inside the rootfs, present only while the mode is on. */
-diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt
-new file mode 100644
-index 0000000..87d3e9e
---- /dev/null
-+++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PowerPolicy.kt
-@@ -0,0 +1,45 @@
-+package io.github.ccch1mneyyy.dsh_app.runtime
-+
-+/**
-+ * 省电策略（重置版）。
-+ *
-+ * 设计参照 DSHA 的 `PowerPolicy`：**只决定要不要占住 CPU，从不暂停/结束引擎进程**。
-+ * 之前那版省电模式会冻结引擎，结果连任务都起不来——这里从根上不做那种事。
-+ *
-+ * CPU 占用规则（与省电等级无关，任何等级都一样）：**只有任务在跑（或引擎正在启动）
-+ * 时占住 CPU**；任务结束后再宽限 `graceMs`（收尾、写盘、发通知，用户可设），
-+ * 之后放锁交给系统休眠。引擎进程照常存在，只是不阻止休眠。
-+ *
-+ * 省电等级（0 关 / 1 省电 / 2 极致省电）影响的是探测频率、预览、日志与状态刷新，
-+ * 见 [KeepAliveGuard.watchSeconds] 与 `PowerSaver`。
-+ */
-+object PowerPolicy {
-+    /** 任务刚结束还会收尾、写盘、发通知：默认宽限这么久才真正放锁（可在设置里改）。 */
-+    const val DEFAULT_GRACE_MS = 60_000L
-+
-+    /** 多久重算一次（毫秒）。 */
-+    const val RECHECK_MS = 60_000L
-+
-+    /** 纯函数，便于单测：返回这次是否应该占住 CPU。 */
-+    fun keepCpu(
-+        starting: Boolean,
-+        busy: Boolean,
-+        idleSince: Long,
-+        now: Long,
-+        graceMs: Long = DEFAULT_GRACE_MS,
-+    ): Boolean {
-+        if (starting || busy) return true
-+        if (idleSince <= 0L || now < idleSince) return true
-+        return now - idleSince < graceMs
-+    }
-+
-+    /**
-+     * 维护 idleSince 的状态机：任一「有事」信号出现就清零，全部为假的第一次调用记下时间。
-+     * 返回更新后的 idleSince（0 表示当前不处于空闲）。
-+     */
-+    fun nextIdleSince(current: Long, starting: Boolean, busy: Boolean, now: Long): Long {
-+        if (starting || busy) return 0L
-+        if (current <= 0L || now < current) return now
-+        return current
-+    }
-+}
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
-index 9a81326..69d586e 100644
+index 9a81326..a190ec4 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
-@@ -57,6 +57,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
-     private val lkgFile = File(app.filesDir, "runtime/lkg/lkg.json")
-     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-     private val safShare = SafSharePrefs.get(app)
-+    init { PowerSaver.refresh(app) }
-     private val workspaceRecovery = WorkspaceRecoveryMode(prefs.getBoolean(K_WORKSPACE_RECOVERY, false))
-     private val serviceRecovery = RuntimeServiceRecovery(
-         RuntimeServiceRecovery.Snapshot.decode(prefs.getInt(K_SERVICE_RECOVERY, -1)),
-@@ -199,6 +200,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -199,6 +199,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
              "directEngineFallbackReason" to lastLaunch?.fallbackReason,
              "tawcEngineEnabled" to tawc.enabled,
              "tawcEngineAvailable" to tawc.available,
@@ -18948,7 +18684,7 @@ index 9a81326..69d586e 100644
              "tawcEngineActive" to (process?.executionMode == "tawcroot"),
              "tawcRecoveryAvailable" to (failure?.prootCompatibilityFailure == true && !currentModeSafe() &&
                  tawc.saved != true && tawc.available),
-@@ -229,7 +231,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -229,7 +230,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
          )
      }
      private fun tawcEngineUnavailable(): String? =
@@ -18957,7 +18693,7 @@ index 9a81326..69d586e 100644
  
      private fun directEngineAvailable(): Boolean = runCatching {
          manifest.raw.optJSONObject("directEngine")?.optInt("schema") == 2
-@@ -367,7 +369,14 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -367,7 +368,14 @@ class RuntimeController private constructor(private val app: Context) : DshProce
              return onDone(null)
          }
          if (process != null || resetting || phase in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING)) {
@@ -18973,7 +18709,7 @@ index 9a81326..69d586e 100644
          }
          setPhase(Phase.INSTALLING)
          worker.execute {
-@@ -702,6 +711,20 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -702,6 +710,20 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                      log("[dsh-app] completed engine cleanup failed: ${e.message}", "system")
                  }
                  noteDns(GuestSetup.writeResolvConf(app, installer.rootfs), DnsConfigSource.START)
@@ -18994,7 +18730,7 @@ index 9a81326..69d586e 100644
                  val storage = pendingPhoneStorage && PhoneStorage.isGranted(app) && PhoneStorage.binds().isNotEmpty()
                  PhoneStorage.syncShortcut(installer.rootfs, storage)
                  // Phone control: bridge up and guest files written before DSH starts; off in safe mode.
-@@ -722,6 +745,49 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -722,6 +744,49 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                  val env = LinkedHashMap<String, String>()
                  env["TZ"] = java.util.TimeZone.getDefault().id
                  env.putAll(pendingEnv)
@@ -19044,7 +18780,7 @@ index 9a81326..69d586e 100644
                  workspaceRecovery.applyEnvironment(env)
                  PerformancePolicy.applyEngineEnvironment(app, env, manifest.launchArgv, manifest.launchEnv)
                  if (safe) {
-@@ -788,6 +854,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -788,6 +853,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                      if (!safe) GuestSetup.writeAgentsMd(
                          installer.rootfs, storage, phone && PhoneControl.switchedOn(app), pendingVisualReplies, actualDirect,
                          nativeLocale = if (AppStrings.isEnglish(app)) "en" else "zh-CN",
@@ -19052,7 +18788,7 @@ index 9a81326..69d586e 100644
                      )
                  }
                  if (phone) PhoneControl.get(app).launched(p.phoneMounted)
-@@ -1387,7 +1454,39 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -1387,7 +1453,38 @@ class RuntimeController private constructor(private val app: Context) : DshProce
          }
      }
  
@@ -19086,7 +18822,6 @@ index 9a81326..69d586e 100644
 +        // 全局省电: routine lifecycle lines are DEBUG; failures / the ready line stay visible.
 +        val important = listOf("fail", "error", "exited", "listening", "safe mode", "killed")
 +            .any { line.contains(it, ignoreCase = true) }
-+        runtimeLogs.quiet = PowerSaver.enabled
 +        runtimeLogs.accept(line, stream, storageLine,
 +            if (important) RuntimeLogs.Level.WARN else RuntimeLogs.Level.INFO)
 +    }
@@ -19094,7 +18829,7 @@ index 9a81326..69d586e 100644
      private fun setPhase(next: Phase) {
          if (next == Phase.ERROR && serviceRecovery.canRecreate) note("[dsh-app] runtime failed; system service recreation disabled")
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeLogs.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeLogs.kt
-index fcd054f..e437c54 100644
+index fcd054f..b4282c5 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeLogs.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeLogs.kt
 @@ -20,6 +20,9 @@ class RuntimeLogs(
@@ -19107,23 +18842,12 @@ index fcd054f..e437c54 100644
      data class Entry(val seq: Long, val line: String, val stream: String, internal val warning: Boolean = false) {
          internal val bytes = (line + "\n").toByteArray(Charsets.UTF_8)
          fun toMap(): Map<String, Any?> = mapOf("seq" to seq, "line" to line, "stream" to stream)
-@@ -55,6 +58,9 @@ class RuntimeLogs(
-         fun takeAll(): List<Entry> = entries.toList().also { entries.clear(); bytes = 0 }
-     }
- 
-+    /** 全局省电: only warnings keep being written and delivered. */
-+    @Volatile var quiet: Boolean = false
-+
-     private val guard = Object()
-     private val ring = ArrayDeque<Entry>()
-     private val disk = Pending()
-@@ -69,7 +75,8 @@ class RuntimeLogs(
+@@ -69,7 +72,7 @@ class RuntimeLogs(
      private val flushes = mutableListOf<Pair<Long, CompletableFuture<Unit>>>()
  
      /** Live entries retain the token-only mask; only the disk copy uses full diagnostics rules. */
 -    fun accept(line: String, stream: String, storageLine: String = line) {
 +    fun accept(line: String, stream: String, storageLine: String = line, level: Level = Level.INFO) {
-+        if (quiet && level != Level.WARN) return
          val liveLine = CrashClassifier.redact(line)
          val diskLine = LogRedactor.redact(storageLine)
          synchronized(guard) {
@@ -20500,6 +20224,145 @@ index 0000000..edc023d
 +    min-height: 0 !important;
 +  }
 +}
+diff --git a/app/assets/web/dsh_web_handle.js b/app/assets/web/dsh_web_handle.js
+new file mode 100644
+index 0000000..786f1a8
+--- /dev/null
++++ b/app/assets/web/dsh_web_handle.js
+@@ -0,0 +1,110 @@
++// The app's handle in DSH Web's own header row: a real button laid out in
++// the frame's leading seat (`.leadingSeat`, the row's left end, before the
++// page's sidebar opener) instead of a floating layer over the page. It
++// scrolls and gives way with that row, sits under the opened drawer like
++// the row's other buttons, and leaves the title alone — page layout, not an
++// overlay. On pages without the official seat (a blank new session) it gets
++// a seat of its own in the same row.
++//
++// Injected by dsh-app's WebView page after every load; sets
++// `window.__dshAppHandleLabel` first and talks to Flutter over the
++// `DshAppHandle` channel ('open').
++(function () {
++  if (window.__dshAppHandle) return;
++
++  // The dsh-go mark (app/assets/brand/glyph-mono.svg) on the launcher's 108 grid.
++  var MARK =
++    '<svg viewBox="26.75 28.01 54.51 52" aria-hidden="true" focusable="false">' +
++    '<path fill="currentColor" d="M41.533 42.237C44.542 35.225 52.318 30.559 59.471 28.765C60.371 28.538 62.707 28.015 63.555 28.015C64.422 28.015 64.421 28.514 64.29 29.29C64.421 31.68 63.303 34.553 62.143 36.621C55.998 47.579 48.019 44.056 43.838 46.999C43.15 47.483 42.766 48.054 42.766 48.912C42.766 50.39 43.965 52.011 44.897 53.082C45.928 54.267 47.16 55.238 48.469 56.094C55.176 60.483 63.472 60.609 71.206 61.347C74.082 61.621 79.534 62.636 79.534 66.422C79.534 68.215 78.222 70.141 77.075 71.438C71.344 77.92 61.895 80.004 53.58 80.004C44.713 80.004 35.314 77.576 31.142 68.924C30.012 66.582 29.365 64.181 29.365 61.571C29.365 55.356 33.535 50.83 37.86 46.956C38.345 46.522 38.831 46.123 39.305 45.676C38.855 45.728 38.235 45.778 37.786 45.778C33.274 45.778 29.511 43.364 27.53 39.337C27.273 38.812 26.75 37.645 26.75 37.084C26.75 36.858 26.762 36.709 26.938 36.537C27.598 35.893 30.489 35.739 31.449 35.739C34.863 35.739 39.247 36.73 40.913 40.064C41.275 40.789 41.476 41.422 41.533 42.237Z"/>' +
++    '<path fill="currentColor" d="M72.336 41.925C77.122 41.925 81.257 45.674 81.257 50.54C81.257 55.583 76.554 58.82 71.902 58.82C67.179 58.82 63.019 55.302 63.019 50.453C63.019 45.66 67.675 41.925 72.336 41.925Z"/>' +
++    '</svg>';
++
++  function label() {
++    return window.__dshAppHandleLabel || '原生功能';
++  }
++
++  function button() {
++    var b = document.createElement('button');
++    b.type = 'button';
++    b.className = 'dsh-app-handle';
++    b.setAttribute('aria-label', label());
++    b.title = label();
++    b.innerHTML = MARK;
++    b.addEventListener('click', function (e) {
++      e.preventDefault();
++      e.stopPropagation();
++      try {
++        var c = window.DshAppHandle;
++        if (c && c.postMessage) c.postMessage('open');
++      } catch (_) {}
++    });
++    return b;
++  }
++
++  function frame() {
++    return document.querySelector('[data-slot="root"] > [class*="_frame"]');
++  }
++
++  function ensure() {
++    // The app's own drawer layout (older DSH Web) keeps its native handle.
++    if (document.documentElement.hasAttribute('data-dsh-app-layout')) return;
++    var f = frame();
++    if (!f) return;
++    var seat = null;
++    var kids = f.children;
++    for (var i = 0; i < kids.length; i++) {
++      if (kids[i].hasAttribute && kids[i].hasAttribute('data-shell-leading')) {
++        seat = kids[i];
++        break;
++      }
++    }
++    var own = null;
++    for (var j = 0; j < kids.length; j++) {
++      if (kids[j].classList && kids[j].classList.contains('dsh-app-seat')) {
++        own = kids[j];
++        break;
++      }
++    }
++    if (seat) {
++      if (own) own.remove();
++      var have = null;
++      for (var k = 0; k < seat.children.length; k++) {
++        if (seat.children[k].classList && seat.children[k].classList.contains('dsh-app-handle')) {
++          have = seat.children[k];
++          break;
++        }
++      }
++      if (!have) {
++        var b = button();
++        seat.insertBefore(b, seat.firstChild);
++      } else if (have.getAttribute('aria-label') !== label()) {
++        have.setAttribute('aria-label', label());
++        have.title = label();
++      }
++      return;
++    }
++    // A blank page without the official seat: a seat of our own in the row.
++    if (!own) {
++      own = document.createElement('div');
++      own.className = 'dsh-app-seat';
++      own.appendChild(button());
++      f.appendChild(own);
++    }
++  }
++
++  var pending = 0;
++  function schedule() {
++    if (pending) return;
++    pending = setTimeout(function () {
++      pending = 0;
++      ensure();
++    }, 30);
++  }
++
++  new MutationObserver(schedule).observe(document.documentElement, {
++    childList: true,
++    subtree: true,
++  });
++  window.__dshAppHandle = true;
++  ensure();
++})();
+diff --git a/app/assets/web/dsh_web_phone.css b/app/assets/web/dsh_web_phone.css
+index 2f68fd3..3690036 100644
+--- a/app/assets/web/dsh_web_phone.css
++++ b/app/assets/web/dsh_web_phone.css
+@@ -393,3 +393,18 @@ body > [class*="_overlay"] {
+     opacity: 0;
+   }
+ }
++
++/* 插件挂在标题行槽位里的浮层（如 helm-d 的支持卡片）用 position: fixed 相对视口
++   定位。DSH 0.2.2 的标题行带 container-type: inline-size，它同时套上 layout
++   containment，把 fixed 子树的包含块变成了标题行那一小块：窄屏标题行只有一两百
++   像素，卡片被挤进并被裁掉。取消标题行的容器类型，插件浮层重新相对视口。 */
++:root [data-slot="conversation.header"] [class*="_titleRow"] {
++  container-type: normal !important;
++}
++/* 上面取消后，官方「标题行 ≤540px 隐藏 preset 标签」的容器查询也随之失效：
++   窄屏用视口宽度补回同样的效果，标题行不被标签挤占。 */
++@media (max-width: 760px) {
++  :root [data-slot="conversation.header"] [class*="_headerActions"] > [class*="_label"] {
++    display: none !important;
++  }
++}
 diff --git a/app/assets/web/dsh_web_phone.js b/app/assets/web/dsh_web_phone.js
 index 2b7b04a..972c0c9 100644
 --- a/app/assets/web/dsh_web_phone.js
@@ -20549,6 +20412,86 @@ index 0000000..b4c8ba2
 +[class*="_dialog_"] > *:first-child {
 +  margin-top: 4px;
 +}
+diff --git a/app/assets/web/dsh_web_sidebar.js b/app/assets/web/dsh_web_sidebar.js
+deleted file mode 100644
+index ec3b64d..0000000
+--- a/app/assets/web/dsh_web_sidebar.js
++++ /dev/null
+@@ -1,74 +0,0 @@
+-// The official sidebar's drawer, seen from the app. Injected by dsh-app's
+-// WebView page after every load (idempotent): it only reports, and only when
+-// the official layout turns the sidebar into a drawer (phone widths) — the
+-// app's own phone layout has its own drawer (dsh_web_phone.js).
+-//
+-// The app's marker sits in DSH Web's leading seat, over the page's own header
+-// row; the sidebar, opened, slides over that row. So the marker steps aside
+-// while the sidebar is up instead of covering the sidebar's brand and rows.
+-(function () {
+-  if (window.__dshAppSidebar) return;
+-
+-  var CHANNEL = 'DshAppSidebar';
+-
+-  function frame() {
+-    return document.querySelector('[data-slot="root"] > [class*="_frame"]');
+-  }
+-
+-  // The drawer is up while the frame keeps it open: the official layout puts
+-  // `data-sidebar-drawer` on the frame at phone widths and folds the sidebar
+-  // away with `data-sidebar-collapsed`. Wider windows show the sidebar as a
+-  // column (no drawer): nothing to cover, so that reads as closed.
+-  //
+-  // The app's own phone layout sets `html[data-dsh-app-layout="drawer"]`; its
+-  // drawer is the app's (dsh_web_phone.js, dsh_web_phone.css) and the marker
+-  // sits below it, so only the official layout's drawer counts here.
+-  function open() {
+-    if (document.documentElement.getAttribute('data-dsh-app-layout') === 'drawer') return false;
+-    var f = frame();
+-    return !!f && f.hasAttribute('data-sidebar-drawer') && !f.hasAttribute('data-sidebar-collapsed');
+-  }
+-
+-  // Closed to start with: the app's marker is up before the page says
+-  // otherwise, and a load that finishes on an error page never says.
+-  var last = false;
+-  function report() {
+-    var now = open();
+-    if (now === last) return;
+-    last = now;
+-    try {
+-      var channel = window[CHANNEL];
+-      if (channel && channel.postMessage) channel.postMessage(now ? 'open' : 'closed');
+-    } catch (e) {
+-      // No channel (an old shell): nothing to tell.
+-    }
+-  }
+-
+-  // The frame can be replaced when the page rebuilds its layout; keep the
+-  // attribute watch on whichever frame is there, and report the new state.
+-  var watched = null;
+-  var frameObserver = new MutationObserver(report);
+-  function bind() {
+-    var f = frame();
+-    if (f === watched) return;
+-    frameObserver.disconnect();
+-    watched = f;
+-    if (f) {
+-      frameObserver.observe(f, {
+-        attributes: true,
+-        attributeFilter: ['data-sidebar-drawer', 'data-sidebar-collapsed'],
+-      });
+-    }
+-    report();
+-  }
+-
+-  // Page load can finish before React mounts the root slot. Watch from the
+-  // document so a late root (or its replacement) also gets a frame listener.
+-  new MutationObserver(bind).observe(document.documentElement, { childList: true, subtree: true });
+-  new MutationObserver(report).observe(document.documentElement, {
+-    attributes: true,
+-    attributeFilter: ['data-dsh-app-layout'],
+-  });
+-  window.__dshAppSidebar = true;
+-  bind();
+-})();
 diff --git a/app/lib/diagnostics/automatic_diagnostics.dart b/app/lib/diagnostics/automatic_diagnostics.dart
 index 45b36df..a1a3950 100644
 --- a/app/lib/diagnostics/automatic_diagnostics.dart
@@ -25890,7 +25833,7 @@ index 8cc59c6..ac56148 100644
  }
  
 diff --git a/app/lib/phone/phone_channel.dart b/app/lib/phone/phone_channel.dart
-index f1a3bcf..53a6274 100644
+index f1a3bcf..d9243cc 100644
 --- a/app/lib/phone/phone_channel.dart
 +++ b/app/lib/phone/phone_channel.dart
 @@ -5,6 +5,8 @@
@@ -26136,7 +26079,7 @@ index f1a3bcf..53a6274 100644
      bridgeListening: bridgeListening,
      a11y: a11y,
      a11yKeeper: a11yKeeper,
-@@ -796,6 +911,203 @@ class PhoneOverlayPrefs {
+@@ -796,6 +911,119 @@ class PhoneOverlayPrefs {
    int get hashCode => Object.hash(idleOpacity, autoCollapse, edgeGlow, systemIsland);
  }
  
@@ -26171,90 +26114,6 @@ index f1a3bcf..53a6274 100644
 +  final bool granted;
 +
 +  final bool installed;
-+}
-+
-+// ── 息屏保活 / 全局省电 ──────────────────────────────────────────────────────
-+
-+/// 设置 → 特权通道与工具 → 保活 (`keepAlivePrefs` / `setKeepAlivePrefs`), plus
-+/// 设置 → 性能 → 全局省电. Stored natively: DshService, the shell watchdog and the
-+/// frame poll all read the same three keys.
-+class PhoneKeepAlivePrefs {
-+  const PhoneKeepAlivePrefs({
-+    this.keepAliveEnabled = true,
-+    this.keepAliveEconomy = true,
-+    this.globalPowerSaver = false,
-+    this.powerSaverGraceSeconds = 60,
-+    this.watchSeconds = 60,
-+    this.watchdogRunning = false,
-+  });
-+
-+  factory PhoneKeepAlivePrefs.fromMap(Map<Object?, Object?> m) => PhoneKeepAlivePrefs(
-+    keepAliveEnabled: m['keepAliveEnabled'] == null ? true : _flag(m['keepAliveEnabled']),
-+    keepAliveEconomy: m['keepAliveEconomy'] == null ? true : _flag(m['keepAliveEconomy']),
-+    globalPowerSaver: _flag(m['globalPowerSaver']),
-+    powerSaverGraceSeconds: (_int(m['powerSaverGraceSeconds']) ?? 60).clamp(0, 3600),
-+    watchSeconds: _int(m['watchSeconds']) ?? 60,
-+    watchdogRunning: _flag(m['watchdogRunning']),
-+  );
-+
-+  /// 保持后台运行: 前台常驻 + START_STICKY + wakelock + 系统白名单 + shell 看门狗.
-+  final bool keepAliveEnabled;
-+
-+  /// 保活时省电: 300 s watchdog interval, no performance lock, short idle wakelock renewals.
-+  final bool keepAliveEconomy;
-+
-+  /// 全局省电: independent and highest priority; pauses idle preview and lowers log writes.
-+  final bool globalPowerSaver;
-+
-+  /// 全局省电的宽限：任务结束后再占住 CPU 多少秒（0–3600）。
-+  final int powerSaverGraceSeconds;
-+
-+  /// 省电等级：0 = 关，1 = 省电（守护 300s），2 = 极致省电（守护 600s + 停预览 / 日志静默）。
-+  /// 底层仍是 keepAliveEconomy / globalPowerSaver 两个键（原生侧多处读它们），这里只做映射。
-+  int get powerSaverLevel => globalPowerSaver ? 2 : (keepAliveEconomy ? 1 : 0);
-+
-+  /// What the native side actually uses now (300 with either saver, else 60).
-+  final int watchSeconds;
-+
-+  /// The shell-uid watchdog is alive (read only).
-+  final bool watchdogRunning;
-+
-+  PhoneKeepAlivePrefs copyWith({
-+    bool? keepAliveEnabled,
-+    bool? keepAliveEconomy,
-+    bool? globalPowerSaver,
-+    int? powerSaverGraceSeconds,
-+    int? watchSeconds,
-+    bool? watchdogRunning,
-+  }) => PhoneKeepAlivePrefs(
-+    keepAliveEnabled: keepAliveEnabled ?? this.keepAliveEnabled,
-+    keepAliveEconomy: keepAliveEconomy ?? this.keepAliveEconomy,
-+    globalPowerSaver: globalPowerSaver ?? this.globalPowerSaver,
-+    powerSaverGraceSeconds: powerSaverGraceSeconds ?? this.powerSaverGraceSeconds,
-+    watchSeconds: watchSeconds ?? this.watchSeconds,
-+    watchdogRunning: watchdogRunning ?? this.watchdogRunning,
-+  );
-+
-+  @override
-+  bool operator ==(Object other) =>
-+      other is PhoneKeepAlivePrefs &&
-+      other.keepAliveEnabled == keepAliveEnabled &&
-+      other.keepAliveEconomy == keepAliveEconomy &&
-+      other.globalPowerSaver == globalPowerSaver &&
-+      // 少写这一行会让「只改宽限时间」被判成没有变化，保存被短路掉（界面永远回到旧值）。
-+      other.powerSaverGraceSeconds == powerSaverGraceSeconds &&
-+      other.watchSeconds == watchSeconds &&
-+      other.watchdogRunning == watchdogRunning;
-+
-+  @override
-+  int get hashCode => Object.hash(
-+    keepAliveEnabled,
-+    keepAliveEconomy,
-+    globalPowerSaver,
-+    powerSaverGraceSeconds,
-+    watchSeconds,
-+    watchdogRunning,
-+  );
 +}
 +
 +// ── 悬浮球 ───────────────────────────────────────────────────────────────────
@@ -26340,7 +26199,7 @@ index f1a3bcf..53a6274 100644
  // ── Results ──────────────────────────────────────────────────────────────────
  
  /// Only explicit one-shot native choices may answer an engine approval.
-@@ -871,16 +1183,22 @@ class PhoneFinish {
+@@ -871,16 +1099,22 @@ class PhoneFinish {
        PhoneFinish(closed: closed, busy: busy, opened: opened, launched: launched, notified: notified, current: false);
  }
  
@@ -26367,7 +26226,7 @@ index f1a3bcf..53a6274 100644
  }
  
  /// Reply of `testScreen`: the main screen read once.
-@@ -1544,6 +1862,109 @@ class PhoneChannel {
+@@ -1544,6 +1778,109 @@ class PhoneChannel {
  
    Future<PhoneResult> setBackgroundMode(PhoneBackgroundMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
@@ -26477,41 +26336,7 @@ index f1a3bcf..53a6274 100644
    /// The caller gates these actions on the advertised versioned capabilities.
    Future<PhoneResult> setPrivilegedMode(PhonePrivilegedMode mode) => _result('setBackgroundMode', {'mode': mode.name});
  
-@@ -1689,6 +2110,33 @@ class PhoneChannel {
-     }
-   }
- 
-+  /// 息屏保活 / 全局省电 settings; null without the native side.
-+  Future<PhoneKeepAlivePrefs?> keepAlivePrefs() => _keepAlive('keepAlivePrefs');
-+
-+  /// Writes what is given (the rest stays); the native side applies it at once.
-+  Future<PhoneKeepAlivePrefs?> setKeepAlivePrefs({
-+    bool? keepAliveEnabled,
-+    bool? keepAliveEconomy,
-+    bool? globalPowerSaver,
-+    int? powerSaverGraceSeconds,
-+  }) => _keepAlive('setKeepAlivePrefs', {
-+    'keepAliveEnabled': ?keepAliveEnabled,
-+    'keepAliveEconomy': ?keepAliveEconomy,
-+    'globalPowerSaver': ?globalPowerSaver,
-+    'powerSaverGraceSeconds': ?powerSaverGraceSeconds,
-+  });
-+
-+  Future<PhoneKeepAlivePrefs?> _keepAlive(String method, [Object? args]) async {
-+    try {
-+      final map = await _methods.invokeMapMethod<Object?, Object?>(method, args);
-+      return map == null ? null : PhoneKeepAlivePrefs.fromMap(map);
-+    } on MissingPluginException {
-+      return null;
-+    } on PlatformException {
-+      return null;
-+    }
-+  }
-+
-   /// The 悬浮条 settings; null without the native side.
-   Future<PhoneOverlayPrefs?> overlayPrefs() => _overlay('overlayPrefs');
- 
-@@ -1758,6 +2206,17 @@ class PhoneChannel {
+@@ -1758,6 +2095,17 @@ class PhoneChannel {
      }
    }
  
@@ -26529,7 +26354,7 @@ index f1a3bcf..53a6274 100644
    /// The turn that drove the phone ended: closes the overlay and ends the
    /// task; with [reopen], brings the app forward on [sessionId] (just the app
    /// when null) if it is in the background, and says whether it came up.
-@@ -1801,3 +2260,14 @@ class PhoneChannel {
+@@ -1801,3 +2149,14 @@ class PhoneChannel {
      }
    }
  }
@@ -26615,67 +26440,6 @@ index 473eb84..cdc1892 100644
  
    /// The in-app wordmark: the drawer's lockup, the welcome page and the brand mark's
    /// spoken label.
-diff --git a/app/lib/state/keep_alive_prefs.dart b/app/lib/state/keep_alive_prefs.dart
-new file mode 100644
-index 0000000..235ff6c
---- /dev/null
-+++ b/app/lib/state/keep_alive_prefs.dart
-@@ -0,0 +1,55 @@
-+import 'package:flutter_riverpod/flutter_riverpod.dart';
-+
-+import '../phone/phone_channel.dart';
-+import 'phone_state.dart';
-+
-+/// 设置 → 特权通道与工具 → 保活, and 设置 → 性能 → 全局省电. The native side owns the
-+/// three keys (DshService, the shell watchdog and the frame poll read them there), so the
-+/// page shows a change at once and then takes the native answer.
-+class KeepAlivePrefsController extends Notifier<PhoneKeepAlivePrefs> {
-+  late Future<void> _loaded;
-+
-+  PhoneChannel get _channel => ref.read(phoneChannelProvider);
-+
-+  @override
-+  PhoneKeepAlivePrefs build() {
-+    _loaded = _load();
-+    return const PhoneKeepAlivePrefs();
-+  }
-+
-+  Future<void> _load() async {
-+    final stored = await _channel.keepAlivePrefs();
-+    if (stored != null && ref.mounted) state = stored;
-+  }
-+
-+  Future<void> setEnabled(bool enabled) =>
-+      _save(state.copyWith(keepAliveEnabled: enabled, keepAliveEconomy: state.keepAliveEconomy));
-+
-+  /// 0 = 关，1 = 省电，2 = 极致省电。两个原生键一起写，避免出现互相矛盾的组合。
-+  Future<void> setPowerSaverLevel(int level) => _save(
-+    state.copyWith(
-+      keepAliveEconomy: level >= 1,
-+      globalPowerSaver: level >= 2,
-+    ),
-+  );
-+
-+  Future<void> setPowerSaverGraceSeconds(int seconds) =>
-+      _save(state.copyWith(powerSaverGraceSeconds: seconds.clamp(0, 3600)));
-+
-+  Future<void> _save(PhoneKeepAlivePrefs next) async {
-+    await _loaded;
-+    if (!ref.mounted || next == state) return;
-+    state = next;
-+    final stored = await _channel.setKeepAlivePrefs(
-+      keepAliveEnabled: next.keepAliveEnabled,
-+      keepAliveEconomy: next.keepAliveEconomy,
-+      globalPowerSaver: next.globalPowerSaver,
-+      powerSaverGraceSeconds: next.powerSaverGraceSeconds,
-+    );
-+    if (stored != null && ref.mounted) state = stored;
-+  }
-+}
-+
-+final keepAlivePrefsProvider = NotifierProvider<KeepAlivePrefsController, PhoneKeepAlivePrefs>(
-+  KeepAlivePrefsController.new,
-+);
 diff --git a/app/lib/state/phone_state.dart b/app/lib/state/phone_state.dart
 index 8581685..03454a2 100644
 --- a/app/lib/state/phone_state.dart
@@ -26777,15 +26541,14 @@ index 8581685..03454a2 100644
  enum PhoneBlocker {
    /// The native module didn't answer: 未就绪.
 diff --git a/app/lib/state/settings_state.dart b/app/lib/state/settings_state.dart
-index 1338ea9..534da01 100644
+index 1338ea9..897ff0b 100644
 --- a/app/lib/state/settings_state.dart
 +++ b/app/lib/state/settings_state.dart
-@@ -20,12 +20,17 @@ class AppSettings {
+@@ -20,12 +20,16 @@ class AppSettings {
      this.autoApproveCommands = false,
      this.automaticDiagnostics = false,
      this.phoneStorage = false,
 -    this.webPhoneLayout = true,
-+    this.releaseWebInBackground = true,
      this.chatSuggestions = true,
      this.hardwareEnterSends = false,
      this.chatTextScale = 1.0,
@@ -26799,16 +26562,12 @@ index 1338ea9..534da01 100644
      this.customProviderIds = const {},
      this.companionLightModel = 'deepseek-flash',
      this.loaded = false,
-@@ -50,10 +55,16 @@ class AppSettings {
+@@ -50,10 +54,12 @@ class AppSettings {
    /// Mount the phone's shared storage at /sdcard in the Linux environment.
    final bool phoneStorage;
  
 -  /// Fit the embedded DSH Web to a phone (`assets/web/`). Off shows the
 -  /// official layout untouched, e.g. to check a plugin that restyles it.
-+  /// 后台超过 5 分钟把网页视图卸载掉（回前台重新加载并还原滚动位置）。
-+  /// 单独的开关：性能页可关，关掉后网页一直挂着（占内存，切回来无感）。
-+  final bool releaseWebInBackground;
-+
 +  /// 上游 1.7.0：网页视图按手机排版（`assets/web/`）；关掉看官方原样布局。
    final bool webPhoneLayout;
  
@@ -26818,7 +26577,7 @@ index 1338ea9..534da01 100644
    /// Show the fixed suggestion cards on the native chat's start page.
    final bool chatSuggestions;
  
-@@ -66,6 +77,8 @@ class AppSettings {
+@@ -66,6 +72,8 @@ class AppSettings {
  
    /// A normally finished turn folds its thinking, tool calls and interim
    /// messages into one summary line above the answer (DSH Web's default).
@@ -26827,12 +26586,11 @@ index 1338ea9..534da01 100644
    final bool foldCompletedTurns;
  
    /// Tell the local DSH it may answer with ```dsh-ui views (charts, cards,
-@@ -95,12 +108,14 @@ class AppSettings {
+@@ -95,12 +103,13 @@ class AppSettings {
      bool? autoApproveCommands,
      bool? automaticDiagnostics,
      bool? phoneStorage,
 -    bool? webPhoneLayout,
-+    bool? releaseWebInBackground,
      bool? chatSuggestions,
      bool? hardwareEnterSends,
      double? chatTextScale,
@@ -26843,12 +26601,11 @@ index 1338ea9..534da01 100644
      Set<String>? customProviderIds,
      String? companionLightModel,
      bool? loaded,
-@@ -112,12 +127,14 @@ class AppSettings {
+@@ -112,12 +121,13 @@ class AppSettings {
      autoApproveCommands: autoApproveCommands ?? this.autoApproveCommands,
      automaticDiagnostics: automaticDiagnostics ?? this.automaticDiagnostics,
      phoneStorage: phoneStorage ?? this.phoneStorage,
 -    webPhoneLayout: webPhoneLayout ?? this.webPhoneLayout,
-+    releaseWebInBackground: releaseWebInBackground ?? this.releaseWebInBackground,
      chatSuggestions: chatSuggestions ?? this.chatSuggestions,
      hardwareEnterSends: hardwareEnterSends ?? this.hardwareEnterSends,
      chatTextScale: chatTextScale ?? this.chatTextScale,
@@ -26859,12 +26616,11 @@ index 1338ea9..534da01 100644
      customProviderIds: customProviderIds ?? this.customProviderIds,
      companionLightModel: companionLightModel ?? this.companionLightModel,
      loaded: loaded ?? this.loaded,
-@@ -139,11 +156,17 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -139,11 +149,16 @@ class SettingsController extends Notifier<AppSettings> {
    static const _autoApproveKey = 'auto_approve_commands';
    static const _automaticDiagnosticsKey = 'automatic_diagnostics';
    static const _phoneStorageKey = 'phone_storage';
 -  static const _webPhoneLayoutKey = 'web_phone_layout';
-+  static const _releaseWebKey = 'release_web_in_background';
    static const _chatSuggestionsKey = 'chat_suggestions';
 +  static const _webPhoneLayoutKey = 'web_phone_layout';
 +  static const _stripGlyphAlwaysKey = 'strip_glyph_always';
@@ -26878,7 +26634,7 @@ index 1338ea9..534da01 100644
    static const _visualRepliesKey = 'visual_replies';
    static const _companionLightModelKey = 'companion_light_model';
    static const _secure = AppSecureStorage();
-@@ -199,6 +222,11 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -199,6 +214,11 @@ class SettingsController extends Notifier<AppSettings> {
      final creds = results[0]! as ({String apiKey, Set<String> providerIds});
      final prefs = results[1] as SharedPreferences?;
      final explicitAutoStart = prefs?.containsKey(_autoStartKey) ?? false;
@@ -26890,14 +26646,7 @@ index 1338ea9..534da01 100644
      state = AppSettings(
        apiKey: creds.apiKey,
        themeMode: ThemeMode.values.firstWhere(
-@@ -210,12 +238,14 @@ class SettingsController extends Notifier<AppSettings> {
-       autoApproveCommands: prefs?.getBool(_autoApproveKey) ?? false,
-       automaticDiagnostics: prefs?.getBool(_automaticDiagnosticsKey) ?? false,
-       phoneStorage: prefs?.getBool(_phoneStorageKey) ?? false,
-+      releaseWebInBackground: prefs?.getBool(_releaseWebKey) ?? true,
-       webPhoneLayout: prefs?.getBool(_webPhoneLayoutKey) ?? true,
-       chatSuggestions: prefs?.getBool(_chatSuggestionsKey) ?? true,
-       hardwareEnterSends: prefs?.getBool(_hardwareEnterKey) ?? false,
+@@ -216,6 +236,7 @@ class SettingsController extends Notifier<AppSettings> {
        chatTextScale: _knownScale(prefs?.getDouble(_chatTextScaleKey)),
        foldCompletedTurns: prefs?.getBool(_foldTurnsKey) ?? true,
        visualReplies: prefs?.getBool(_visualRepliesKey) ?? true,
@@ -26905,17 +26654,10 @@ index 1338ea9..534da01 100644
        customProviderIds: creds.providerIds,
        companionLightModel: prefs?.getString(_companionLightModelKey) ?? const AppSettings().companionLightModel,
        loaded: true,
-@@ -294,6 +324,25 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -294,6 +315,18 @@ class SettingsController extends Notifier<AppSettings> {
      state = state.copyWith(phoneStorage: value);
    }
  
-+  /// 性能页的「后台释放网页视图」。
-+  Future<void> setReleaseWebInBackground(bool value) async {
-+    final prefs = await SharedPreferences.getInstance();
-+    await prefs.setBool(_releaseWebKey, value);
-+    state = state.copyWith(releaseWebInBackground: value);
-+  }
-+
 +  Future<void> setWebPhoneLayout(bool value) async {
 +    final prefs = await SharedPreferences.getInstance();
 +    await prefs.setBool(_webPhoneLayoutKey, value);
@@ -26931,7 +26673,7 @@ index 1338ea9..534da01 100644
    static double _knownScale(double? v) => chatTextScales.any((s) => s.$1 == v) ? v! : 1.0;
  
    Future<void> setChatTextScale(double value) async {
-@@ -322,12 +371,6 @@ class SettingsController extends Notifier<AppSettings> {
+@@ -322,12 +355,6 @@ class SettingsController extends Notifier<AppSettings> {
      state = state.copyWith(visualReplies: value);
    }
  
@@ -30058,16 +29800,15 @@ index 911e8ee..dd4cf0f 100644
    const PhoneControlScreen({super.key});
 diff --git a/app/lib/ui/phone/phone_extra_page.dart b/app/lib/ui/phone/phone_extra_page.dart
 new file mode 100644
-index 0000000..d4038b3
+index 0000000..37b6e4a
 --- /dev/null
 +++ b/app/lib/ui/phone/phone_extra_page.dart
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,87 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
 +import 'package:flutter_riverpod/flutter_riverpod.dart';
 +
-+import '../../state/keep_alive_prefs.dart';
 +import '../../state/phone_state.dart';
 +import '../common/list_page_row.dart';
 +import '../shell/page_frame.dart';
@@ -30092,10 +29833,6 @@ index 0000000..d4038b3
 +    final status = ref.watch(phoneProvider.select((s) => s.status));
 +    final phone = ref.read(phoneProvider.notifier);
 +    final bg = status.background;
-+    final keep = ref.watch(keepAlivePrefsProvider);
-+    // 用 effectiveMode/effectiveReady：root 这类通道在 legacy 的 mode 里会显示成 off，
-+    // 按 mode 判断会把已经就绪的 root 当成没开，和上面「Root · 已就绪」自相矛盾。
-+    final channelReady = bg.effectiveMode != PhonePrivilegedMode.off && bg.effectiveReady;
 +    return AppPage.list(
 +      title: '特权通道与工具',
 +      children: [
@@ -30121,47 +29858,6 @@ index 0000000..d4038b3
 +              subtitleMaxLines: 3,
 +              onTap: () => _push(context, const DhizukuPage()),
 +            ),
-+          ],
-+        ),
-+        ListPageCard(
-+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-+          title: '保活',
-+          children: [
-+            ListPageRow(
-+              icon: AppIcons.keepAlive,
-+              title: '任务进行时保持后台运行',
-+              subtitle: !channelReady
-+                  ? '特权通道未就绪：开关已记住，通道开启后生效'
-+                  : keep.keepAliveEnabled
-+                  ? '有任务时才占住 CPU：任务结束即释放唤醒锁、交回系统休眠；期间维持前台通知、系统白名单与 shell 守护进程'
-+                  : '已关闭：不占 CPU、撤销白名单并停止守护进程',
-+              onTap: channelReady ? () => unawaited(ref.read(keepAlivePrefsProvider.notifier).setEnabled(!keep.keepAliveEnabled)) : null,
-+              trailing: Switch(
-+                value: keep.keepAliveEnabled,
-+                onChanged: channelReady ? (v) => unawaited(ref.read(keepAlivePrefsProvider.notifier).setEnabled(v)) : null,
-+              ),
-+            ),
-+            Padding(
-+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-+              child: Text(
-+                '省电等级在「设置 › 性能 › 省电」里选：关 / 省电 / 极致省电。等级越高，守护进程探得越慢。',
-+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-+                  height: 1.5,
-+                ),
-+              ),
-+            ),
-+            if (keep.watchdogRunning)
-+              Padding(
-+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-+                child: Text(
-+                  '已通过特权通道加入系统白名单并启动守护进程（每 ${keep.watchSeconds} 秒检查一次引擎）',
-+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-+                    height: 1.5,
-+                  ),
-+                ),
-+              ),
 +          ],
 +        ),
 +        ListPageCard(
@@ -31549,173 +31245,17 @@ index 228e519..1961682 100644
                spot: Spots.notifyFailed,
                subtitle: l10n.pluginsErrorOrStoppedDescription,
 diff --git a/app/lib/ui/settings/performance_page.dart b/app/lib/ui/settings/performance_page.dart
-index 50e16a9..6e13e76 100644
+index 50e16a9..499c10c 100644
 --- a/app/lib/ui/settings/performance_page.dart
 +++ b/app/lib/ui/settings/performance_page.dart
-@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
+@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
  import '../../l10n/l10n.dart';
  import '../../performance/performance_state.dart';
  import '../../state/android_features.dart';
-+import '../../state/keep_alive_prefs.dart';
 +import '../../state/settings_state.dart';
  import '../common/expand_reveal.dart';
  import '../common/row_marks.dart';
  import '../shell/page_frame.dart';
-@@ -62,6 +64,7 @@ class _PerformancePageState extends ConsumerState<PerformancePage> {
-     final prefs = ref.watch(performancePrefsProvider);
-     final defaults = ref.watch(performanceDefaultsProvider);
-     final thermal = ref.watch(performanceProvider.select((s) => s.thermalLightweight));
-+    final keep = ref.watch(keepAlivePrefsProvider);
-     final notifier = ref.read(performancePrefsProvider.notifier);
-     final ohos = ref.watch(operatingSystemProvider) == 'ohos';
-     final detailCount = [
-@@ -127,6 +130,43 @@ class _PerformancePageState extends ConsumerState<PerformancePage> {
-               ),
-             ],
-           ),
-+        SettingsSection(
-+          title: '省电',
-+          children: [
-+            SettingsSwitchTile(
-+              key: const ValueKey('release-web-in-background'),
-+              title: '后台释放网页视图',
-+              subtitle: '切到后台 5 分钟后把网页卸载掉（省 200MB 以上）；回到前台自动重新加载，并还原滚动位置。关掉则网页一直挂着，切回来无感但更占内存',
-+              value: ref.watch(settingsProvider.select((s) => s.releaseWebInBackground)),
-+              onChanged: (v) => unawaited(ref.read(settingsProvider.notifier).setReleaseWebInBackground(v)),
-+            ),
-+            SettingsTile(
-+              key: const ValueKey('power-saver-level'),
-+              title: l10n.powerSaverLevelTitle,
-+              subtitle: switch (keep.powerSaverLevel) {
-+                0 => l10n.powerSaverLevelOffHint,
-+                1 => l10n.powerSaverLevelSaverHint,
-+                _ => l10n.powerSaverLevelMaxHint,
-+              },
-+              value: Text(_levelLabel(l10n, keep.powerSaverLevel)),
-+              chevron: true,
-+              onTap: () => Navigator.of(context).push(
-+                MaterialPageRoute<void>(builder: (_) => const PowerSaverLevelPage()),
-+              ),
-+            ),
-+            if (keep.powerSaverLevel > 0)
-+              SettingsTile(
-+                key: const ValueKey('power-saver-grace'),
-+                title: l10n.powerSaverGraceTitle,
-+                subtitle: l10n.powerSaverGraceRowHint,
-+                value: Text(_graceLabel(l10n, keep.powerSaverGraceSeconds)),
-+                chevron: true,
-+                onTap: () => Navigator.of(context).push(
-+                  MaterialPageRoute<void>(builder: (_) => const PowerSaverGracePage()),
-+                ),
-+              ),
-+          ],
-+        ),
-         SettingsSection(
-           title: l10n.performanceEffects,
-           children: [
-@@ -230,3 +270,102 @@ class _PerformancePageState extends ConsumerState<PerformancePage> {
-     );
-   }
- }
-+
-+/// 宽限时间的可选值（秒）。
-+const _graceOptions = <int>[0, 15, 30, 60, 120, 300, 600];
-+
-+String _graceLabel(L10n l10n, int seconds) {
-+  if (seconds <= 0) return l10n.powerSaverGraceZero;
-+  if (seconds < 60) return l10n.powerSaverGraceSeconds(seconds);
-+  return l10n.powerSaverGraceMinutes(seconds ~/ 60);
-+}
-+
-+
-+String _levelLabel(L10n l10n, int level) => switch (level) {
-+  0 => l10n.powerSaverLevelOff,
-+  1 => l10n.powerSaverLevelSaver,
-+  _ => l10n.powerSaverLevelMax,
-+};
-+
-+/// 省电等级：关 / 省电 / 极致省电。点一行即保存并返回。
-+class PowerSaverLevelPage extends ConsumerWidget {
-+  const PowerSaverLevelPage({super.key});
-+
-+  @override
-+  Widget build(BuildContext context, WidgetRef ref) {
-+    final l10n = context.l10n;
-+    final current = ref.watch(keepAlivePrefsProvider).powerSaverLevel;
-+    final notifier = ref.read(keepAlivePrefsProvider.notifier);
-+    return AppPage.list(
-+      title: l10n.powerSaverLevelTitle,
-+      children: [
-+        SettingsSection(
-+          footer: Text(l10n.powerSaverLevelHint),
-+          children: [
-+            for (final level in const [0, 1, 2])
-+              Semantics(
-+                checked: level == current,
-+                inMutuallyExclusiveGroup: true,
-+                child: SettingsTile(
-+                  key: ValueKey('power-saver-level-$level'),
-+                  title: _levelLabel(l10n, level),
-+                  subtitle: switch (level) {
-+                    0 => l10n.powerSaverLevelOffHint,
-+                    1 => l10n.powerSaverLevelSaverHint,
-+                    _ => l10n.powerSaverLevelMaxHint,
-+                  },
-+                  trailing: SizedBox.square(
-+                    dimension: 32,
-+                    child: Icon(level == current ? AppIcons.radioOn : AppIcons.radioOff, size: 24),
-+                  ),
-+                  onTap: () {
-+                    unawaited(notifier.setPowerSaverLevel(level));
-+                    Navigator.of(context).maybePop();
-+                  },
-+                ),
-+              ),
-+          ],
-+        ),
-+      ],
-+    );
-+  }
-+}
-+
-+/// 宽限时间：和其它设置页一样是一个列表页，点一行即保存。
-+class PowerSaverGracePage extends ConsumerWidget {
-+  const PowerSaverGracePage({super.key});
-+
-+  @override
-+  Widget build(BuildContext context, WidgetRef ref) {
-+    final l10n = context.l10n;
-+    final current = ref.watch(keepAlivePrefsProvider).powerSaverGraceSeconds;
-+    final notifier = ref.read(keepAlivePrefsProvider.notifier);
-+    return AppPage.list(
-+      title: l10n.powerSaverGraceTitle,
-+      children: [
-+        SettingsSection(
-+          footer: Text(l10n.powerSaverGraceHint),
-+          children: [
-+            for (final seconds in _graceOptions)
-+              Semantics(
-+                checked: seconds == current,
-+                inMutuallyExclusiveGroup: true,
-+                child: SettingsTile(
-+                  key: ValueKey('power-saver-grace-$seconds'),
-+                  title: _graceLabel(l10n, seconds),
-+                  trailing: SizedBox.square(
-+                    dimension: 32,
-+                    child: Icon(seconds == current ? AppIcons.radioOn : AppIcons.radioOff, size: 24),
-+                  ),
-+                  onTap: () {
-+                    unawaited(notifier.setPowerSaverGraceSeconds(seconds));
-+                    Navigator.of(context).maybePop();
-+                  },
-+                ),
-+              ),
-+          ],
-+        ),
-+      ],
-+    );
-+  }
-+}
 diff --git a/app/lib/ui/settings/settings_screen.dart b/app/lib/ui/settings/settings_screen.dart
 index de7b7e6..4124208 100644
 --- a/app/lib/ui/settings/settings_screen.dart
@@ -31922,7 +31462,7 @@ index bcdee2e..1ddc27c 100644
        );
      case RelayDshWeb(:final carrier, :final session):
 diff --git a/app/lib/ui/web/local_web_screen.dart b/app/lib/ui/web/local_web_screen.dart
-index 390551c..ef0b76a 100644
+index 390551c..fa637b2 100644
 --- a/app/lib/ui/web/local_web_screen.dart
 +++ b/app/lib/ui/web/local_web_screen.dart
 @@ -9,6 +9,7 @@ import '../../runtime/runtime_state.dart';
@@ -31933,7 +31473,25 @@ index 390551c..ef0b76a 100644
  import '../common/empty_view.dart';
  import '../common/progress_halo.dart';
  import '../engine/engine_screen.dart';
-@@ -43,7 +44,7 @@ class LocalWebScreen extends ConsumerWidget {
+@@ -27,7 +28,7 @@ Uri localWebUri(String baseUrl, String token) =>
+ /// The official DSH Web UI served by the local engine: the fallback for anything
+ /// the native UI doesn't do yet (plugins, advanced settings…).
+ class LocalWebScreen extends ConsumerWidget {
+-  const LocalWebScreen({super.key, this.target, this.handle, this.link, this.onSession});
++  const LocalWebScreen({super.key, this.target, this.handle, this.link, this.onSession, this.onNative});
+ 
+   /// Page to land on (a session, a panel, a settings section…).
+   final DshWebTarget? target;
+@@ -36,14 +37,15 @@ class LocalWebScreen extends ConsumerWidget {
+   /// seat (and a place in the engine page's bar while the engine is down).
+   final Widget Function(double size)? handle;
+ 
+-  /// See [WebViewPage.link] and [WebViewPage.onSession].
++  /// See [WebViewPage.link], [WebViewPage.onSession] and [WebViewPage.onNative].
+   final DshWebLink? link;
+   final ValueChanged<String?>? onSession;
++  final Future<void> Function()? onNative;
+ 
    @override
    Widget build(BuildContext context, WidgetRef ref) {
      final status = ref.watch(localRuntimeProvider.select((s) => s.status));
@@ -31942,19 +31500,20 @@ index 390551c..ef0b76a 100644
      if (status.isRunning) {
        return WebViewPage(
          // A restart issues a new token, and the layout switch applies on
-@@ -60,6 +61,10 @@ class LocalWebScreen extends ConsumerWidget {
+@@ -60,6 +62,11 @@ class LocalWebScreen extends ConsumerWidget {
          root: handle != null,
          link: link,
          onSession: onSession,
-+        onNative: () async {
-+          // 切回原生界面：交给 App 的模式切换，再退出这个路由。
-+          await ref.read(uiModeProvider.notifier).set(UiMode.native);
-+        },
++        onNative: onNative ??
++            () async {
++              // 切回原生界面：交给 App 的模式切换，再退出这个路由。
++              await ref.read(uiModeProvider.notifier).set(UiMode.native);
++            },
        );
      }
      return _NotRunning(handle: handle);
 diff --git a/app/lib/ui/web/web_home.dart b/app/lib/ui/web/web_home.dart
-index ebc91ee..a8ebc8a 100644
+index ebc91ee..cb526cc 100644
 --- a/app/lib/ui/web/web_home.dart
 +++ b/app/lib/ui/web/web_home.dart
 @@ -173,6 +173,9 @@ class _WebHomeState extends ConsumerState<WebHome> {
@@ -31967,8 +31526,26 @@ index ebc91ee..a8ebc8a 100644
    }
  
    Widget _handle(double size) => WebHandleButton(size: size, onNative: _toNative);
+@@ -184,7 +187,8 @@ class _WebHomeState extends ConsumerState<WebHome> {
+     final link = _link;
+     void onSession(String? id) => _onSession(link, id);
+     final Widget page = switch (access) {
+-      LocalDshWeb() => LocalWebScreen(key: ObjectKey(link), handle: _handle, link: link, onSession: onSession),
++      LocalDshWeb() =>
++        LocalWebScreen(key: ObjectKey(link), handle: _handle, link: link, onSession: onSession, onNative: _toNative),
+       SshDshWeb(:final url, :final hostName) => WebViewPage(
+         // A new forward (reconnect) or layout switch: a new page.
+         key: ValueKey((link, url, phoneLayout)),
+@@ -200,6 +204,7 @@ class _WebHomeState extends ConsumerState<WebHome> {
+         root: true,
+         link: link,
+         onSession: onSession,
++        onNative: _toNative,
+       ),
+       // A new Noise session (a reconnect): a new page and lease.
+       RelayDshWeb(:final carrier, :final session) => RemoteWebPage(
 diff --git a/app/lib/ui/web/web_view_page.dart b/app/lib/ui/web/web_view_page.dart
-index 0373f3a..9c2ee2e 100644
+index 0373f3a..08a1f5d 100644
 --- a/app/lib/ui/web/web_view_page.dart
 +++ b/app/lib/ui/web/web_view_page.dart
 @@ -4,12 +4,14 @@ import 'dart:math' as math;
@@ -32003,7 +31580,21 @@ index 0373f3a..9c2ee2e 100644
    });
  
    final Uri url;
-@@ -85,6 +88,9 @@ class WebViewPage extends StatefulWidget {
+@@ -75,16 +78,19 @@ class WebViewPage extends StatefulWidget {
+   final bool dshWeb;
+ 
+   /// With [dshWeb]: adapt the layout. Off leaves DSH Web's own layout alone:
+-  /// at phone widths its drawer keeps a leading seat in the header row for
+-  /// its sidebar opener, and the handle takes the far left of that row while
+-  /// the seat moves past it ([WebChrome.seat]); wider windows show the app's
+-  /// bar ([WebChrome.bar]).
++  /// at phone widths its drawer keeps a leading seat in the header row; the
++  /// handle is a button laid out in that seat, before the page's sidebar
++  /// opener ([WebChrome.seat]); wider windows show the app's bar
++  /// ([WebChrome.bar]).
+   final bool phoneLayout;
+ 
+   /// With [dshWeb]: the page to land on after the first load
    /// (`assets/web/dsh_web_open.js`); null opens the home page.
    final DshWebTarget? openTarget;
  
@@ -32029,7 +31620,109 @@ index 0373f3a..9c2ee2e 100644
  }
  
  /// Frame width from which DSH Web keeps its own layout: the official client
-@@ -622,7 +631,7 @@ class WebKeyboard {
+@@ -117,9 +126,9 @@ const dshWebDesktopWidth = 1024.0;
+ /// sidebar into a drawer and keeps a leading seat in its header row for the
+ /// host's button (`drawer = viewport < 768` in `dsh-client-ui-layout`; the
+ /// seat is `.leadingSeat` at top 11 / left 12, with
+-/// `--dsh-frame-leading-clearance` making room for it). The seat holds DSH
+-/// Web's own sidebar opener, so the app's back button takes the far left and
+-/// the seat moves past it ([WebChrome.seat]).
++/// `--dsh-frame-leading-clearance` making room for it). The seat holds the
++/// handle's button first and DSH Web's own sidebar opener after it
++/// ([WebChrome.seat]).
+ const dshWebDrawerWidth = 768.0;
+ 
+ /// How the app's controls sit on the page.
+@@ -129,9 +138,9 @@ enum WebChrome {
+   bar,
+ 
+   /// DSH Web as shipped, phone widths: its own drawer layout keeps a leading
+-  /// seat in the header row for its sidebar opener, the handle takes the far
+-  /// left of that row and the seat moves past it — no bar of its own, and the
+-  /// page's opener stays where a finger looks for it.
++  /// seat in the header row; the handle is a button in that seat
++  /// (`assets/web/dsh_web_handle.js`), laid out in the page — no bar of its
++  /// own and nothing floating over the title.
+   seat,
+ 
+   /// Back and menu inside DSH Web's own header row, which makes room for
+@@ -173,21 +182,15 @@ abstract final class WebChromeMetrics {
+   static const officialButton = 28.0;
+   static const gap = 8.0;
+ 
+-  /// [WebChrome.seat]: the marker in that row, the page's own size there
+-  /// (its sidebar opener and header icons are all 28), so it reads as one of
+-  /// them rather than as a bar of its own. Its touch target is its own size,
+-  /// exactly as the page's own controls in that row.
++  /// [WebChrome.seat]: the handle's button in that row (the page's own
++  /// `dsh-app-handle`, `assets/web/dsh_web_handle.js`), at the size of the
++  /// page's own controls there.
+   static const seatButton = 28.0;
+ 
+-  /// [WebChrome.seat]: the official seat moves this far right, past the
+-  /// marker — one header row, no bar of its own, and the page's opener stays
+-  /// reachable instead of under the marker.
+-  static const seatShift = seatButton + gap;
+-
+-  /// [WebChrome.seat]: where the page's title starts: past the marker, the
+-  /// seat (whatever the official UI or a plugin puts in it, at the official
+-  /// 28px + 8px rhythm) and the gap after them.
+-  static const seatClearance = seatLeft + seatShift + officialButton + gap;
++  /// [WebChrome.seat]: where the page's title starts: past the handle, the
++  /// official seat (whatever the official UI or a plugin puts in it, at the
++  /// official 28px + 8px rhythm) and the gap after them.
++  static const seatClearance = seatLeft + seatButton + gap + officialButton + gap;
+ 
+   /// [WebChrome.side]: the band above the sidebar and the official icon
+   /// rail's width (`computeColumns` collapsedWidth).
+@@ -398,28 +401,28 @@ class WebPageInsets {
+       WebChrome.side => 'desktop',
+       WebChrome.bar || WebChrome.seat => '',
+     };
+-    // [WebChrome.seat]: DSH Web's own drawer layout keeps its sidebar opener
+-    // in a leading seat at the frame's top left (28 at 12 / 11) and clears
+-    // the page's title past it with `--dsh-frame-leading-clearance` (48 =
+-    // 12 + 28 + 8). The marker takes the far left (28 at 12, the same size as
+-    // the page's own chrome there), so the whole official seat — its opener,
+-    // and anything a plugin mounts in it — moves past the marker instead of
+-    // under it; both stay in the one row DSH Web lays out. The clearance then
+-    // covers marker, gap, official seat and the gap after it. The fullscreen
+-    // right panel has no reserve of its own — its tab strip starts at the
+-    // panel's left edge — so it starts past them too: one row, no empty band.
+-    //
+-    // Both seat rules name the drawer frame: that is where the official
+-    // layout puts its seat, so a build that lays the seat out differently is
+-    // left exactly as it is (the handle then floats over the page, as before)
+-    // instead of pulling the seat to a place of the app's choosing.
++    // [WebChrome.seat]: the handle's button is a real child of the frame's
++    // leading seat (`assets/web/dsh_web_handle.js`), so it lays out in DSH
++    // Web's own header row — before the sidebar opener, never over the
++    // title. Both are 28 at 12 / 11 with an 8px gap; the clearance tells the
++    // page where its title may start (12 + 28 + 8 + 28 + 8 = 84). The
++    // fullscreen right panel has no reserve of its own — its tab strip starts
++    // at the panel's left edge — so it starts past them too.
+     final seat = chrome == WebChrome.seat
+-        ? ':root:root [data-slot="root"]>[class*="_frame"][data-sidebar-drawer]'
++        ? ':root:root [data-slot="root"]>[class*="_frame"]'
+               '{--dsh-frame-leading-clearance:${px(WebChromeMetrics.seatClearance)}!important}'
+-              ':root:root [data-slot="root"]>[class*="_frame"][data-sidebar-drawer]>[data-shell-leading]'
+-              '{left:${px(WebChromeMetrics.seatLeft + WebChromeMetrics.seatShift)}!important}'
+               ':root:root [data-sidebar-right-panel="fullscreen"] [data-dockkit-strip]'
+               '{padding-left:${px(WebChromeMetrics.seatClearance)}!important}'
++              '.dsh-app-seat{position:absolute;top:${px(WebChromeMetrics.seatTop)};'
++              'left:${px(WebChromeMetrics.seatLeft)};z-index:15;display:flex;align-items:center}'
++              '.dsh-app-handle{box-sizing:border-box;flex:none;display:inline-flex;align-items:center;'
++              'justify-content:center;width:${px(WebChromeMetrics.seatButton)};'
++              'height:${px(WebChromeMetrics.seatButton)};margin:0 8px 0 0;padding:0;border:0;'
++              'border-radius:50%;background:transparent;color:var(--dsw-alias-label-primary);'
++              'cursor:pointer;-webkit-tap-highlight-color:transparent}'
++              '.dsh-app-handle:hover,.dsh-app-handle:active'
++              '{background:var(--dsw-alias-interactive-bg-hover)}'
++              '.dsh-app-handle svg{display:block;width:18px;height:18px}'
+         : '';
+     final vars = [
+       '--dsh-app-inset-top:${px(layerTop)}',
+@@ -622,7 +625,7 @@ class WebKeyboard {
    }
  }
  
@@ -32038,7 +31731,15 @@ index 0373f3a..9c2ee2e 100644
    late WebViewController _controller;
    late final AppLifecycleListener _lifecycle;
    late final WebViewGuard _guard = WebViewGuard(onGone: _onRendererGone);
-@@ -705,13 +714,22 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -675,7 +678,6 @@ class _WebViewPageState extends State<WebViewPage> {
+     _progress = 0;
+     _error = null;
+     _appliedInsets = null;
+-    _sidebarOpen = false;
+     unawaited(_setUp(controller));
+   }
+ 
+@@ -705,10 +707,12 @@ class _WebViewPageState extends State<WebViewPage> {
                _set(() => _loading = false);
                _appliedInsets = null;
                _applyInsets();
@@ -32048,29 +31749,82 @@ index 0373f3a..9c2ee2e 100644
 +              unawaited(_injectPhoneLayout());
                if (widget.dshWeb) unawaited(_injectBackBridge());
                if (widget.dshWeb) unawaited(_injectOpenBridge());
-               if (widget.dshWeb) unawaited(_injectSidebarBridge());
+-              if (widget.dshWeb) unawaited(_injectSidebarBridge());
++              if (widget.dshWeb) unawaited(_injectHandleBridge());
                if (widget.dshWeb && widget.onSession != null) {
                  unawaited(_injectStateBridge());
                }
-+              unawaited(_quietJs(_idleProbe));
-+              // 刚从"后台释放"里回来：把卸载前的滚动位置/草稿写回去。
-+              final saved = _releasedView;
-+              if (saved != null) {
-+                _releasedView = null;
-+                unawaited(_restoreViewState(saved));
-+              }
-             },
-             onWebResourceError: (error) {
-               if (!mounted || _gone || controller != _controller) return;
-@@ -920,6 +938,7 @@ class _WebViewPageState extends State<WebViewPage> {
-     final width = MediaQuery.sizeOf(context).width;
-     _keyboard.report(raw, width);
-     _keyboardRest?.cancel();
-+    _releaseTimer?.cancel();
-     _keyboardRest = Timer(WebKeyboard.rest, () {
-       if (mounted && _keyboard.settle(_keyboardRaw, width)) setState(() {});
-     });
-@@ -962,11 +981,19 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -738,9 +742,8 @@ class _WebViewPageState extends State<WebViewPage> {
+           controller.addJavaScriptChannel('DshAppCompose', onMessageReceived: (m) => widget.link?._composed(m.message)),
+         if (widget.dshWeb && widget.onSession != null)
+           controller.addJavaScriptChannel('DshAppState', onMessageReceived: _onState),
+-        // Whether DSH Web's own sidebar drawer covers the page (the seat
+-        // marker steps aside while it does).
+-        if (widget.dshWeb) controller.addJavaScriptChannel('DshAppSidebar', onMessageReceived: _onSidebar),
++        // The handle in DSH Web's header row (`assets/web/dsh_web_handle.js`).
++        if (widget.dshWeb) controller.addJavaScriptChannel('DshAppHandle', onMessageReceived: _onHandle),
+       ].map((f) => f.catchError((_) {})),
+     );
+     if (!mounted || controller != _controller) return;
+@@ -797,10 +800,6 @@ class _WebViewPageState extends State<WebViewPage> {
+   /// Whether [WebViewPage.openTarget] was handed to the page already.
+   bool _targetSent = false;
+ 
+-  /// Whether DSH Web's own sidebar drawer is up (the seat marker steps aside
+-  /// while it is): reported by `assets/web/dsh_web_sidebar.js`.
+-  bool _sidebarOpen = false;
+-
+   /// Runs on every load: a session hop reloads the page and the bridge
+   /// picks the rest of the target up from there. A load that failed
+   /// finished on the WebView's own error page: the target and the
+@@ -843,24 +842,35 @@ class _WebViewPageState extends State<WebViewPage> {
+     }
+   }
+ 
+-  /// DSH Web's own sidebar drawer, open or folded
+-  /// (`assets/web/dsh_web_sidebar.js`).
+-  static Future<String> _sidebarBridge() =>
+-      _source('sidebar', () => rootBundle.loadString('assets/web/dsh_web_sidebar.js', cache: false));
++  /// The handle in DSH Web's own header row: a button laid out in the
++  /// frame's leading seat (`assets/web/dsh_web_handle.js`), before the
++  /// page's sidebar opener. Tapping it opens the same sheet the native
++  /// handle offers: 切回原生界面 · App 设置 · 切换主机.
++  static Future<String> get _handleBridge =>
++      _source('handle', () => rootBundle.loadString('assets/web/dsh_web_handle.js', cache: false));
+ 
+-  Future<void> _injectSidebarBridge() async {
++  Future<void> _injectHandleBridge() async {
+     try {
+-      await _controller.runJavaScript(await _sidebarBridge());
++      await _controller.runJavaScript(
++        'window.__dshAppHandleLabel = ${jsonEncode(context.l10n.webNativeFeatures)};\n${await _handleBridge}',
++      );
+     } catch (_) {
+       // Error page without a DOM: the next load injects again.
+     }
+   }
+ 
+-  /// The page's sidebar drawer went up or down: the marker in its header row
+-  /// steps aside for it, so it never covers the sidebar's own brand and rows.
+-  void _onSidebar(JavaScriptMessage message) {
+-    final open = message.message == 'open';
+-    if (open != _sidebarOpen && mounted) setState(() => _sidebarOpen = open);
++  void _onHandle(JavaScriptMessage message) {
++    if (message.message != 'open' || !mounted) return;
++    unawaited(_openHandle());
++  }
++
++  Future<void> _openHandle() async {
++    final onNative = widget.onNative;
++    if (onNative != null) {
++      await showWebHandleSheet(context, onNative: onNative);
++    } else {
++      await _back();
++    }
+   }
+ 
+   /// Session tracking (`assets/web/dsh_web_state.js`).
+@@ -962,11 +972,19 @@ class _WebViewPageState extends State<WebViewPage> {
    /// (`"SF Mono", "JetBrains Mono", … Courier`) finds nothing on Android
    /// until `Courier`, which Android maps to a wide typewriter face.
    static Future<String> _phoneLayout() => _source('phone', () async {
@@ -32095,7 +31849,7 @@ index 0373f3a..9c2ee2e 100644
      final css = fontFace + await rootBundle.loadString('assets/web/dsh_web_phone.css', cache: false);
      final js = await rootBundle.loadString('assets/web/dsh_web_phone.js', cache: false);
      return [
-@@ -980,11 +1007,21 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -980,11 +998,21 @@ class _WebViewPageState extends State<WebViewPage> {
      ].join('\n');
    });
  
@@ -32118,174 +31872,57 @@ index 0373f3a..9c2ee2e 100644
      }
    }
  
-@@ -999,15 +1036,145 @@ class _WebViewPageState extends State<WebViewPage> {
-     if (mounted) setState(fn);
-   }
+@@ -1001,6 +1029,7 @@ class _WebViewPageState extends State<WebViewPage> {
  
-+  /// 切到后台多久之后把网页视图卸载掉（about:blank），回来时重新加载。
-+  /// 网页渲染进程实测两三百兆，长时间挂在后台只是占内存。
-+  static const _releaseAfter = Duration(minutes: 5);
-+  Timer? _releaseTimer;
-+  bool _released = false;
-+
-+  /// 释放前记住的地址：回来时回到同一条会话，而不是首页。
-+  /// （`currentUrl()` 给的是 String?，不是 Uri。）
-+  String? _releasedFrom;
-+
-+  /// 卸载前抓到的滚动位置/草稿（JSON 字符串），重载完成后写回。
-+  String? _releasedView;
-+
    void _onHide() {
      _hiddenAt = DateTime.now();
-+    // 上游 1.8.1:后台时让页面暂停(暂停动画/心跳),和"后台释放"互不冲突。
++    // 上游 1.8.1:后台时让页面暂停(暂停动画/心跳)。
      _appHidden = true;
      _syncPause();
-+    _releaseTimer?.cancel();
-+    _releaseTimer = Timer(_releaseAfter, _releasePage);
-+  }
-+
-+  /// 释放页面：只换成一个空白文档，WebView 还在，渲染进程的页面堆会被回收。
-+  /// 卸载前记下"看到哪、写了什么"，重载后写回去（只还原，不假装没卸载过）。
-+  static const _saveView = r"""
-+(function () {
-+  let best = null, top = 0;
-+  for (const el of document.querySelectorAll('*')) {
-+    if (el.scrollTop > top) { top = el.scrollTop; best = el; }
-+  }
-+  const area = document.querySelector('textarea');
-+  return JSON.stringify({ top: top, draft: area ? area.value : '' });
-+})()
-+""";
-+
-+  static const _restoreView = r"""
-+(function (saved) {
-+  try {
-+    const s = JSON.parse(saved || '{}');
-+    if (s.top) {
-+      let best = null, top = 0;
-+      for (const el of document.querySelectorAll('*')) {
-+        if (el.scrollTop > top) { top = el.scrollTop; best = el; }
-+      }
-+      if (best) best.scrollTop = s.top;
-+    }
-+    const area = document.querySelector('textarea');
-+    if (area && s.draft) {
-+      area.value = s.draft;
-+      area.dispatchEvent(new Event('input', { bubbles: true }));
-+    }
-+  } catch (_) {}
-+})(%s)
-+""";
-+
-+  /// 重载完成后把 [saved] 里的滚动位置/草稿写回页面。
-+  Future<void> _restoreViewState(String saved) async {
-+    try {
-+      final arg = jsonEncode(saved);
-+      await _controller.runJavaScript(_restoreView.replaceFirst('%s', arg));
-+    } catch (_) {}
-+  }
-+
-+  /// 页面多久没变化（毫秒）。装了 MutationObserver，滚动/按键也算活动。
-+  /// 会话还在跑时页面一直在变，这时不能卸载——卸载会让前端把这一轮取消掉。
-+  static const _idleProbe = r"""
-+(function () {
-+  if (!window.__dshAppIdleMs) {
-+    window.__dshLastChange = Date.now();
-+    const bump = function () { window.__dshLastChange = Date.now(); };
-+    try {
-+      new MutationObserver(bump).observe(document.documentElement, {
-+        subtree: true, childList: true, characterData: true, attributes: true,
-+      });
-+    } catch (_) {}
-+    document.addEventListener('scroll', bump, true);
-+    document.addEventListener('keydown', bump, true);
-+    document.addEventListener('pointerdown', bump, true);
-+    window.__dshAppIdleMs = function () { return Date.now() - (window.__dshLastChange || 0); };
-+  }
-+  return 1;
-+})()
-+""";
-+
-+  Future<void> _quietJs(String js) async {
-+    try {
-+      await _controller.runJavaScript(js);
-+    } catch (_) {}
-+  }
-+
-+  /// 页面空闲了多久；取不到就返回 null（当作未知，照常释放）。
-+  Future<int?> _idleMillis() async {
-+    try {
-+      final raw = await _controller.runJavaScriptReturningResult('window.__dshAppIdleMs ? window.__dshAppIdleMs() : ""');
-+      final text = raw?.toString().replaceAll('"', '') ?? '';
-+      return int.tryParse(text);
-+    } catch (_) {
-+      return null;
-+    }
-+  }
-+
-+  Future<void> _releasePage() async {
-+    if (!mounted || _gone || _released) return;
-+    // 开关在性能页：关掉就完全不动网页。
-+    if (!ref.read(settingsProvider).releaseWebInBackground) return;
-+    // 会话还在跑的时候绝不卸载：前端卸载会把这一轮取消掉。
-+    final idle = await _idleMillis();
-+    if (idle != null && idle < 60_000) {
-+      _releaseTimer?.cancel();
-+      _releaseTimer = Timer(const Duration(minutes: 5), _releasePage);
-+      return;
-+    }
-+    _releasedFrom = await _controller.currentUrl();
-+    if (!mounted) return;
-+    try {
-+      final saved = await _controller.runJavaScriptReturningResult(_saveView);
-+      _releasedView = saved?.toString();
-+    } catch (_) {
-+      _releasedView = null;
-+    }
-+    if (!mounted) return;
-+    _released = true;
-+    await _controller.loadRequest(Uri.parse('about:blank'));
+   }
+@@ -1191,7 +1220,9 @@ class _WebViewPageState extends State<WebViewPage> {
+                   ),
+                 ),
+               switch (insets.chrome) {
+-                WebChrome.seat => _seatControls(padding),
++                // The handle is the page's own button in its header row now
++                // (`assets/web/dsh_web_handle.js`): nothing floats here.
++                WebChrome.seat => const SizedBox.shrink(),
+                 WebChrome.inline => _inlineControls(padding, hidden: insets.compact),
+                 WebChrome.side => _sideControls(padding),
+                 WebChrome.bar => _bar(context, padding),
+@@ -1203,31 +1234,6 @@ class _WebViewPageState extends State<WebViewPage> {
+     );
    }
  
-   Future<void> _onShow() async {
-     _appHidden = false;
-     _syncPause();
-+    _releaseTimer?.cancel();
-+    _releaseTimer = null;
-+    if (_released) {
-+      // 后台期间页面被卸载：回来重新加载，状态由引擎那边保证。
-+      _released = false;
-+      final back = _releasedFrom ?? widget.url.toString();
-+      _releasedFrom = null;
-+      unawaited(_controller.loadRequest(Uri.parse(back)));
-+      _hiddenAt = null;
-+      return;
-+    }
-     final after = widget.reloadAfterBackground;
-     final hidden = _hiddenAt;
-     _hiddenAt = null;
-@@ -1223,7 +1390,20 @@ class _WebViewPageState extends State<WebViewPage> {
-         opacity: _sidebarOpen ? 0 : 1,
-         duration: AppMotion.of(context, AppMotion.standard),
-         curve: AppMotion.std,
+-  /// DSH Web as shipped at phone widths: its own drawer layout keeps a
+-  /// leading seat in the header row, and the marker takes the far left of
+-  /// that row at the size of the page's own chrome — one mark of the app, no
+-  /// bar of its own. The page's own opener in the seat moves one gap past the
+-  /// marker (see the seat CSS in [WebPageInsets.script]), so both stay in the
+-  /// row DSH Web lays out.
+-  ///
+-  /// Its sidebar, opened, slides over that row: the marker steps aside for it
+-  /// (fades out, and lets touches through to the sidebar's mask) instead of
+-  /// covering the sidebar's brand and rows.
+-  Widget _seatControls(EdgeInsets padding) => Positioned(
+-    key: const ValueKey('web-controls-seat'),
+-    left: padding.left + WebChromeMetrics.seatLeft,
+-    top: padding.top + WebChromeMetrics.seatTop,
+-    child: IgnorePointer(
+-      ignoring: _sidebarOpen,
+-      child: AnimatedOpacity(
+-        opacity: _sidebarOpen ? 0 : 1,
+-        duration: AppMotion.of(context, AppMotion.standard),
+-        curve: AppMotion.std,
 -        child: GlassOverNativeView(child: _leading(WebChromeMetrics.seatButton, mark: true)),
-+        child: GlassOverNativeView(
-+          child: widget.leading != null
-+              ? _leading(WebChromeMetrics.seatButton, mark: true)
-+              : WebMarkButton(
-+                  size: WebChromeMetrics.seatButton,
-+                  tooltip: context.l10n.webNativeFeatures,
-+                  label: context.l10n.webNativeFeatures,
-+                  onTap: () => unawaited(
-+                    widget.onNative == null
-+                        ? _back()
-+                        : showWebHandleSheet(context, onNative: widget.onNative!),
-+                  ),
-+                ),
-+        ),
-       ),
-     ),
-   );
+-      ),
+-    ),
+-  );
+-
+   /// Adapted DSH Web below [dshWebDesktopWidth]: only the two buttons, left-
+   /// aligned and sized, so the rest of the page's header row stays touchable.
+   Widget _inlineControls(EdgeInsets padding, {required bool hidden}) => Positioned(
 diff --git a/app/lib/update/update_config.dart b/app/lib/update/update_config.dart
 index bae404a..37793cd 100644
 --- a/app/lib/update/update_config.dart
@@ -32525,6 +32162,267 @@ index e729aeb..aaf7099 100644
      });
    });
  
+diff --git a/app/test/web/support/sidebar_bridge_test.mjs b/app/test/web/support/sidebar_bridge_test.mjs
+deleted file mode 100644
+index 3531373..0000000
+--- a/app/test/web/support/sidebar_bridge_test.mjs
++++ /dev/null
+@@ -1,123 +0,0 @@
+-// Runs the real injected script with deterministic DOM mutation delivery.
+-import assert from 'node:assert/strict';
+-import { readFileSync } from 'node:fs';
+-import test from 'node:test';
+-import vm from 'node:vm';
+-
+-const source = readFileSync(new URL('../../../assets/web/dsh_web_sidebar.js', import.meta.url), 'utf8');
+-
+-function page({ mounted = true, collapsed = true, layout = '' } = {}) {
+-  const observers = [];
+-  const messages = [];
+-  function element(parent, attrs = {}) {
+-    return { parent, attrs, hasAttribute(name) { return name in this.attrs; },
+-      getAttribute(name) { return this.attrs[name] ?? null; } };
+-  }
+-  const html = element(null, { 'data-dsh-app-layout': layout });
+-  let root = mounted ? element(html) : null;
+-  function frame(parent, folded) {
+-    return element(parent, { 'data-sidebar-drawer': 'true',
+-      ...(folded ? { 'data-sidebar-collapsed': 'true' } : {}) });
+-  }
+-  let current = root ? frame(root, collapsed) : null;
+-  const document = { documentElement: html, querySelector(selector) {
+-    if (selector === '[data-slot="root"]') return root;
+-    assert.equal(selector, '[data-slot="root"] > [class*="_frame"]');
+-    return current;
+-  } };
+-  class MutationObserver {
+-    constructor(callback) { this.callback = callback; observers.push(this); }
+-    observe(target, options) { this.target = target; this.options = options; }
+-    disconnect() { this.target = null; }
+-  }
+-  function mutate(target, type, name) {
+-    const pending = observers.filter(o => {
+-      let node = target;
+-      while (node && node !== o.target) node = o.options?.subtree ? node.parent : null;
+-      return node && o.options[type] &&
+-        (type !== 'attributes' || !o.options.attributeFilter || o.options.attributeFilter.includes(name));
+-    });
+-    pending.forEach(o => o.callback([{ target, type, attributeName: name }]));
+-  }
+-  function attr(target, name, present) {
+-    if (present) target.attrs[name] = 'true';
+-    else delete target.attrs[name];
+-    mutate(target, 'attributes', name);
+-  }
+-  const context = vm.createContext({ document, MutationObserver,
+-    window: { DshAppSidebar: { postMessage(value) { messages.push(value); } } } });
+-  const inject = () => vm.runInContext(source, context);
+-  inject();
+-  return { messages, inject,
+-    toggle(folded) { attr(current, 'data-sidebar-collapsed', folded); },
+-    drawer(present) { attr(current, 'data-sidebar-drawer', present); },
+-    layout(value) {
+-      html.attrs['data-dsh-app-layout'] = value;
+-      mutate(html, 'attributes', 'data-dsh-app-layout');
+-    },
+-    mount(folded = true) {
+-      root = element(html);
+-      current = frame(root, folded);
+-      mutate(html, 'childList');
+-    },
+-    replaceFrame(folded = true) {
+-      const old = current;
+-      current = frame(root, folded);
+-      mutate(root, 'childList');
+-      assert.equal(observers.filter(o => o.target === old).length, 0);
+-    },
+-    remove() { root = null; current = null; mutate(html, 'childList'); },
+-    observerCount() { return observers.length; },
+-  };
+-}
+-
+-test('mounted drawer reports open and closed, without duplicate messages', () => {
+-  const p = page();
+-  p.toggle(false);
+-  p.toggle(false);
+-  p.toggle(true);
+-  assert.deepEqual(p.messages, ['open', 'closed']);
+-});
+-
+-test('root mounts after injection: opening still hides the marker', () => {
+-  const p = page({ mounted: false });
+-  p.mount();
+-  p.toggle(false);
+-  p.toggle(true);
+-  assert.deepEqual(p.messages, ['open', 'closed']);
+-});
+-
+-test('late root can already contain an open drawer', () => {
+-  const p = page({ mounted: false });
+-  p.mount(false);
+-  assert.deepEqual(p.messages, ['open']);
+-});
+-
+-test('root and frame replacements rebind, removal restores the marker', () => {
+-  const p = page({ collapsed: false });
+-  p.replaceFrame();
+-  p.toggle(false);
+-  p.remove();
+-  p.mount(false);
+-  p.toggle(true);
+-  assert.deepEqual(p.messages, ['open', 'closed', 'open', 'closed', 'open', 'closed']);
+-});
+-
+-test('phone layout and wide columns do not hide the marker', () => {
+-  const p = page({ collapsed: false, layout: 'drawer' });
+-  assert.deepEqual(p.messages, []);
+-  p.layout('');
+-  p.drawer(false);
+-  p.drawer(true);
+-  p.layout('drawer');
+-  assert.deepEqual(p.messages, ['open', 'closed', 'open', 'closed']);
+-});
+-
+-test('reinjection does not duplicate observers or reports', () => {
+-  const p = page();
+-  const count = p.observerCount();
+-  p.inject();
+-  assert.equal(p.observerCount(), count);
+-  p.toggle(false);
+-  assert.deepEqual(p.messages, ['open']);
+-});
+diff --git a/app/test/web/web_sidebar_bridge_test.dart b/app/test/web/web_sidebar_bridge_test.dart
+deleted file mode 100644
+index c9dc611..0000000
+--- a/app/test/web/web_sidebar_bridge_test.dart
++++ /dev/null
+@@ -1,10 +0,0 @@
+-import 'dart:io';
+-
+-import 'package:flutter_test/flutter_test.dart';
+-
+-void main() {
+-  test('sidebar bridge follows late mounts, replacements and layout changes', () async {
+-    final result = await Process.run('node', ['--test', 'test/web/support/sidebar_bridge_test.mjs']);
+-    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+-  });
+-}
+diff --git a/app/test/web/web_view_page_test.dart b/app/test/web/web_view_page_test.dart
+index f72b4de..d219227 100644
+--- a/app/test/web/web_view_page_test.dart
++++ b/app/test/web/web_view_page_test.dart
+@@ -12,7 +12,6 @@ import 'dart:convert';
+ import 'package:dsh_app/ui/chat/render/mermaid_preview.dart';
+ import 'package:dsh_app/ui/common/side_insets.dart';
+ import 'package:dsh_app/ui/shell/page_frame.dart';
+-import 'package:dsh_app/ui/web/web_handle.dart';
+ import 'package:dsh_app/ui/web/web_view_page.dart';
+ import 'package:flutter/material.dart';
+ import 'package:flutter_test/flutter_test.dart';
+@@ -136,16 +135,18 @@ void main() {
+       expect(_resolve(_phoneLandscape, dshWeb: false, adapt: false).chrome, WebChrome.bar);
+     });
+ 
+-    test("DSH Web as shipped on a phone: the handle takes the far left, the page's own opener moves past it", () {
++    test("DSH Web as shipped on a phone: the handle lives in the page's own header row", () {
+       final i = _resolve(_phonePortrait, adapt: false);
+       // The page starts under the status bar: its drawer layout keeps the
+-      // leading room (11 down, 12 from the side) for the handle.
++      // leading seat (11 down, 12 from the side) for the handle and its
++      // own sidebar opener.
+       expect((i.chrome, i.rootTop, i.left), (WebChrome.seat, 52, 0));
+       expect(i.layerTop, 52 + WebChromeMetrics.seatTop + WebChromeMetrics.seatButton + 6);
+-      // The official seat holds DSH Web's own sidebar opener: it moves past
+-      // the marker instead of under it (12 → 48), one row.
+-      expect(i.script, contains('[data-sidebar-drawer]>[data-shell-leading]{left:48.0px!important}'));
+-      // The reserve covers marker, gap, the official opener and the gap after
++      // The seat stays where the official layout puts it: the handle is a
++      // button laid out inside it, not a layer pushing the seat aside.
++      expect(i.script, isNot(contains('[data-shell-leading]{left:')));
++      expect(i.script, contains('.dsh-app-handle{'));
++      // The reserve covers handle, gap, the official opener and the gap after
+       // it: 84 (the official layout's own 48 is 12 + 28 + 8).
+       expect(i.script, contains('--dsh-frame-leading-clearance:84.0px'));
+       // The fullscreen right panel's tab strip starts past them too.
+@@ -247,69 +248,21 @@ void main() {
+       expect(_platform.controller.insetsScript, contains('left:52.0px'));
+     });
+ 
+-    testWidgets('DSH Web as shipped on a phone: the app\'s mark sits left of the page\'s own opener', (tester) async {
++    testWidgets('DSH Web as shipped on a phone: the page lays out the handle, nothing floats over it', (tester) async {
+       await _pump(tester, _phonePortrait, phoneLayout: false);
+-      // Its own drawer layout keeps the leading room; no bar above the page.
+-      expect(find.byKey(const ValueKey('web-controls-seat')), findsOneWidget);
++      // Its own drawer layout keeps the leading seat; no bar and no layer
++      // over the title: the handle is the page's own button in that seat.
++      expect(find.byKey(const ValueKey('web-controls-seat')), findsNothing);
+       expect(find.byKey(const ValueKey('web-controls-bar')), findsNothing);
+-      // A page with no handle still seats one mark of the app: the same round
+-      // key, as the page's way back — not an arrow.
+-      final mark = find.byType(WebMarkButton);
+-      expect(mark, findsOneWidget);
+-      expect(tester.widget<WebMarkButton>(mark).tooltip, '返回');
+-      expect(_button('返回'), findsNothing);
+-      // The marker is the size of the page's own controls in that row (28)
+-      // and keeps its measured seat.
+-      final back = tester.getRect(mark);
+-      expect(back.left, WebChromeMetrics.seatLeft);
+-      expect(back.top, 52 + WebChromeMetrics.seatTop);
+-      expect(back.size, const Size.square(WebChromeMetrics.seatButton));
+-      // The page's own opener, in its own seat, moves past the marker: the
+-      // marker never covers it. Both sit in the one header row DSH Web lays
+-      // out, and the title starts past both.
+-      expect(
+-        _platform.controller.insetsScript,
+-        contains('[data-sidebar-drawer]>[data-shell-leading]{left:48.0px!important}'),
+-      );
+       expect(_platform.controller.insetsScript, contains('--dsh-frame-leading-clearance:84.0px'));
+-      expect(
+-        back.right,
+-        lessThan(WebChromeMetrics.seatLeft + WebChromeMetrics.seatShift),
+-        reason: 'the marker leaves the official opener its room',
+-      );
+-    });
+-
+-    testWidgets('DSH Web\'s sidebar as a drawer: the marker steps aside, not over it', (tester) async {
+-      await _pump(tester, _phonePortrait, phoneLayout: false);
+-      final seat = find.byKey(const ValueKey('web-controls-seat'));
+-      AnimatedOpacity fade() =>
+-          tester.widget<AnimatedOpacity>(find.descendant(of: seat, matching: find.byType(AnimatedOpacity)).first);
+-      IgnorePointer touches() =>
+-          tester.widget<IgnorePointer>(find.descendant(of: seat, matching: find.byType(IgnorePointer)).first);
+-      expect(fade().opacity, 1);
+-      expect(touches().ignoring, isFalse);
+-      // The page's sidebar drawer goes up: the marker gets out of its way,
+-      // and touches fall through to the sidebar's mask.
+-      _platform.controller.post('DshAppSidebar', 'open');
+-      await tester.pump();
+-      expect(fade().opacity, 0);
+-      expect(touches().ignoring, isTrue);
+-      // Folded away again: the marker comes back.
+-      _platform.controller.post('DshAppSidebar', 'closed');
+-      await tester.pump();
+-      expect(fade().opacity, 1);
+-      expect(touches().ignoring, isFalse);
+-    });
+-
+-    testWidgets("DSH Web's sidebar state reaches the app (dsh_web_sidebar.js)", (tester) async {
+-      await _pump(tester, _phonePortrait, phoneLayout: false);
+-      expect(_platform.controller.channels, contains('DshAppSidebar'));
+-      // The bridge loads from the asset bundle: real time, then frames.
+-      for (var i = 0; i < 40 && !_platform.controller.scripts.any((s) => s.contains('__dshAppSidebar')); i++) {
++      expect(_platform.controller.insetsScript, contains('.dsh-app-handle{'));
++      // The bridge loads from the asset bundle and answers over its channel.
++      expect(_platform.controller.channels, contains('DshAppHandle'));
++      for (var i = 0; i < 40 && !_platform.controller.scripts.any((s) => s.contains('__dshAppHandle')); i++) {
+         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+         await tester.pump();
+       }
+-      expect(_platform.controller.scripts.any((s) => s.contains('__dshAppSidebar')), isTrue);
++      expect(_platform.controller.scripts.any((s) => s.contains('__dshAppHandle')), isTrue);
+     });
+ 
+     testWidgets('tablet: back sits in the band above the sidebar, on the rail column', (tester) async {
 diff --git a/runtime/direct/dns.mjs b/runtime/direct/dns.mjs
 index 67a2a2a..f2f6949 100644
 --- a/runtime/direct/dns.mjs
