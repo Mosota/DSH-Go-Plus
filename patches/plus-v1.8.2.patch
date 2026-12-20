@@ -20226,28 +20226,24 @@ index 0000000..edc023d
 +}
 diff --git a/app/assets/web/dsh_web_handle.js b/app/assets/web/dsh_web_handle.js
 new file mode 100644
-index 0000000..786f1a8
+index 0000000..c426b56
 --- /dev/null
 +++ b/app/assets/web/dsh_web_handle.js
-@@ -0,0 +1,110 @@
-+// The app's handle in DSH Web's own header row: a real button laid out in
-+// the frame's leading seat (`.leadingSeat`, the row's left end, before the
-+// page's sidebar opener) instead of a floating layer over the page. It
-+// scrolls and gives way with that row, sits under the opened drawer like
-+// the row's other buttons, and leaves the title alone — page layout, not an
-+// overlay. On pages without the official seat (a blank new session) it gets
-+// a seat of its own in the same row.
+@@ -0,0 +1,102 @@
++// 原生功能入口：加到 DSH Web 侧边栏里、插件行的上面，做成和
++// 「插件 / 自动化任务 / 更多」一样的行（复制旁边行的类名和结构，图标换成
++// 我们的鲸鱼）。点击后经 `DshAppHandle` 通道打开原生功能面板（切回原生界面 ·
++// App 设置 · 切换主机），并收起抽屉；不再悬浮在页面上、也不占聊天标题行。
 +//
 +// Injected by dsh-app's WebView page after every load; sets
-+// `window.__dshAppHandleLabel` first and talks to Flutter over the
-+// `DshAppHandle` channel ('open').
++// `window.__dshAppHandleLabel` first (localized row label).
 +(function () {
 +  if (window.__dshAppHandle) return;
 +
 +  // The dsh-go mark (app/assets/brand/glyph-mono.svg) on the launcher's 108 grid.
 +  var MARK =
-+    '<svg viewBox="26.75 28.01 54.51 52" aria-hidden="true" focusable="false">' +
-+    '<path fill="currentColor" d="M41.533 42.237C44.542 35.225 52.318 30.559 59.471 28.765C60.371 28.538 62.707 28.015 63.555 28.015C64.422 28.015 64.421 28.514 64.29 29.29C64.421 31.68 63.303 34.553 62.143 36.621C55.998 47.579 48.019 44.056 43.838 46.999C43.15 47.483 42.766 48.054 42.766 48.912C42.766 50.39 43.965 52.011 44.897 53.082C45.928 54.267 47.16 55.238 48.469 56.094C55.176 60.483 63.472 60.609 71.206 61.347C74.082 61.621 79.534 62.636 79.534 66.422C79.534 68.215 78.222 70.141 77.075 71.438C71.344 77.92 61.895 80.004 53.58 80.004C44.713 80.004 35.314 77.576 31.142 68.924C30.012 66.582 29.365 64.181 29.365 61.571C29.365 55.356 33.535 50.83 37.86 46.956C38.345 46.522 38.831 46.123 39.305 45.676C38.855 45.728 38.235 45.778 37.786 45.778C33.274 45.778 29.511 43.364 27.53 39.337C27.273 38.812 26.75 37.645 26.75 37.084C26.75 36.858 26.762 36.709 26.938 36.537C27.598 35.893 30.489 35.739 31.449 35.739C34.863 35.739 39.247 36.73 40.913 40.064C41.275 40.789 41.476 41.422 41.533 42.237Z"/>' +
++    '<svg viewBox="26.75 28.01 54.51 52" width="18" height="18" aria-hidden="true" focusable="false">' +
++    '<path fill="currentColor" d="M41.533 42.237C44.542 35.225 52.318 30.559 59.471 28.765C60.371 28.538 62.707 28.015 63.555 28.015C64.422 28.015 64.421 28.514 64.421 29.29C64.421 31.68 63.303 34.553 62.143 36.621C55.998 47.579 48.019 44.056 43.838 46.999C43.15 47.483 42.766 48.054 42.766 48.912C42.766 50.39 43.965 52.011 44.897 53.082C45.928 54.267 47.16 55.238 48.469 56.094C55.176 60.483 63.472 60.609 71.206 61.347C74.082 61.621 79.534 62.636 79.534 66.422C79.534 68.215 78.222 70.141 77.075 71.438C71.344 77.92 61.895 80.004 53.58 80.004C44.713 80.004 35.314 77.576 31.142 68.924C30.012 66.582 29.365 64.181 29.365 61.571C29.365 55.356 33.535 50.83 37.86 46.956C38.345 46.522 38.831 46.123 39.305 45.676C38.855 45.728 38.235 45.778 37.786 45.778C33.274 45.778 29.511 43.364 27.53 39.337C27.273 38.812 26.75 37.645 26.75 37.084C26.75 36.858 26.762 36.709 26.938 36.537C27.598 35.893 30.489 35.739 31.449 35.739C34.863 35.739 39.247 36.73 40.913 40.064C41.275 40.789 41.476 41.422 41.533 42.237Z"/>' +
 +    '<path fill="currentColor" d="M72.336 41.925C77.122 41.925 81.257 45.674 81.257 50.54C81.257 55.583 76.554 58.82 71.902 58.82C67.179 58.82 63.019 55.302 63.019 50.453C63.019 45.66 67.675 41.925 72.336 41.925Z"/>' +
 +    '</svg>';
 +
@@ -20255,13 +20251,33 @@ index 0000000..786f1a8
 +    return window.__dshAppHandleLabel || '原生功能';
 +  }
 +
-+  function button() {
-+    var b = document.createElement('button');
-+    b.type = 'button';
-+    b.className = 'dsh-app-handle';
++  function frame() {
++    return document.querySelector('[data-slot="root"] > [class*="_frame"]');
++  }
++
++  // 手机抽屉打开着就收起：把官方抽屉的开合按钮点一下（行点击后与其它面板行一致）。
++  function closeDrawer() {
++    var f = frame();
++    if (!f || !f.hasAttribute('data-sidebar-drawer') || f.hasAttribute('data-sidebar-collapsed')) return;
++    var opener = document.querySelector('[data-sidebar-opener]');
++    if (opener) opener.click();
++  }
++
++  function buildRow(ref) {
++    var b = ref.cloneNode(true);
++    ['aria-current', 'aria-haspopup', 'aria-expanded', 'data-state', 'data-sidebar-entry'].forEach(function (a) {
++      b.removeAttribute(a);
++    });
++    b.setAttribute('type', 'button');
 +    b.setAttribute('aria-label', label());
-+    b.title = label();
-+    b.innerHTML = MARK;
++    b.className = String(ref.className || '')
++      .split(/\s+/)
++      .filter(function (c) { return c && !/_panelActive\b/.test(c); })
++      .join(' ');
++    var g = b.querySelector('[class*="_panelGlyph"]');
++    if (g) g.innerHTML = MARK;
++    var t = b.querySelector('[class*="_panelTitle"]');
++    if (t) t.textContent = label();
 +    b.addEventListener('click', function (e) {
 +      e.preventDefault();
 +      e.stopPropagation();
@@ -20269,58 +20285,34 @@ index 0000000..786f1a8
 +        var c = window.DshAppHandle;
 +        if (c && c.postMessage) c.postMessage('open');
 +      } catch (_) {}
++      closeDrawer();
 +    });
 +    return b;
 +  }
 +
-+  function frame() {
-+    return document.querySelector('[data-slot="root"] > [class*="_frame"]');
-+  }
-+
 +  function ensure() {
-+    // The app's own drawer layout (older DSH Web) keeps its native handle.
-+    if (document.documentElement.hasAttribute('data-dsh-app-layout')) return;
-+    var f = frame();
-+    if (!f) return;
-+    var seat = null;
-+    var kids = f.children;
-+    for (var i = 0; i < kids.length; i++) {
-+      if (kids[i].hasAttribute && kids[i].hasAttribute('data-shell-leading')) {
-+        seat = kids[i];
++    var nav = document.querySelector('nav[class*="_panelList"]');
++    if (!nav) return;
++    var mine = null;
++    for (var i = 0; i < nav.children.length; i++) {
++      if (nav.children[i].classList && nav.children[i].classList.contains('dsh-app-handle-row')) {
++        mine = nav.children[i];
 +        break;
 +      }
 +    }
-+    var own = null;
-+    for (var j = 0; j < kids.length; j++) {
-+      if (kids[j].classList && kids[j].classList.contains('dsh-app-seat')) {
-+        own = kids[j];
-+        break;
-+      }
-+    }
-+    if (seat) {
-+      if (own) own.remove();
-+      var have = null;
-+      for (var k = 0; k < seat.children.length; k++) {
-+        if (seat.children[k].classList && seat.children[k].classList.contains('dsh-app-handle')) {
-+          have = seat.children[k];
-+          break;
-+        }
-+      }
-+      if (!have) {
-+        var b = button();
-+        seat.insertBefore(b, seat.firstChild);
-+      } else if (have.getAttribute('aria-label') !== label()) {
-+        have.setAttribute('aria-label', label());
-+        have.title = label();
-+      }
++    if (!mine) {
++      var ref = nav.querySelector('button[class*="_panelRow"]');
++      if (!ref) return;
++      mine = buildRow(ref);
++      mine.classList.add('dsh-app-handle-row');
++      nav.insertBefore(mine, nav.firstChild);
 +      return;
 +    }
-+    // A blank page without the official seat: a seat of our own in the row.
-+    if (!own) {
-+      own = document.createElement('div');
-+      own.className = 'dsh-app-seat';
-+      own.appendChild(button());
-+      f.appendChild(own);
++    if (nav.firstElementChild !== mine) nav.insertBefore(mine, nav.firstChild);
++    var t = mine.querySelector('[class*="_panelTitle"]');
++    if (t && t.textContent !== label()) {
++      t.textContent = label();
++      mine.setAttribute('aria-label', label());
 +    }
 +  }
 +
@@ -20341,23 +20333,31 @@ index 0000000..786f1a8
 +  ensure();
 +})();
 diff --git a/app/assets/web/dsh_web_phone.css b/app/assets/web/dsh_web_phone.css
-index 2f68fd3..3690036 100644
+index 2f68fd3..bf81408 100644
 --- a/app/assets/web/dsh_web_phone.css
 +++ b/app/assets/web/dsh_web_phone.css
-@@ -393,3 +393,18 @@ body > [class*="_overlay"] {
+@@ -393,3 +393,26 @@ body > [class*="_overlay"] {
      opacity: 0;
    }
  }
 +
-+/* 插件挂在标题行槽位里的浮层（如 helm-d 的支持卡片）用 position: fixed 相对视口
-+   定位。DSH 0.2.2 的标题行带 container-type: inline-size，它同时套上 layout
-+   containment，把 fixed 子树的包含块变成了标题行那一小块：窄屏标题行只有一两百
-+   像素，卡片被挤进并被裁掉。取消标题行的容器类型，插件浮层重新相对视口。 */
++/* 插件挂在标题行槽位（conversation.session.header.actions）里的浮层，如
++   helm-d 的「支持 helm-d」卡片，用 position: fixed 想贴到屏幕右上角。
++   DSH 0.2.2 的 .titleCluster 同时带 mask-image 与 overflow: clip：Chrome 里
++   mask 会把它变成 fixed 后代的包含块并被这块窄标题区裁掉（卡片只剩一行、
++   关不掉，手机上标题区只有一两百像素）。取消这一层的遮罩与裁剪，容器查询
++   也不再让标题行成为包含块，插件的 fixed 浮层重新相对视口。 */
 +:root [data-slot="conversation.header"] [class*="_titleRow"] {
 +  container-type: normal !important;
 +}
-+/* 上面取消后，官方「标题行 ≤540px 隐藏 preset 标签」的容器查询也随之失效：
-+   窄屏用视口宽度补回同样的效果，标题行不被标签挤占。 */
++:root [data-slot="conversation.header"] [class*="_titleCluster"] {
++  -webkit-mask-image: none !important;
++  mask-image: none !important;
++  overflow: visible !important;
++  flex: 1 1 auto !important;
++  min-width: 0 !important;
++}
++/* 窄屏标题行被 preset 标签挤占的防护保留：标签仍然不显示。 */
 +@media (max-width: 760px) {
 +  :root [data-slot="conversation.header"] [class*="_headerActions"] > [class*="_label"] {
 +    display: none !important;
@@ -31545,7 +31545,7 @@ index ebc91ee..cb526cc 100644
        // A new Noise session (a reconnect): a new page and lease.
        RelayDshWeb(:final carrier, :final session) => RemoteWebPage(
 diff --git a/app/lib/ui/web/web_view_page.dart b/app/lib/ui/web/web_view_page.dart
-index 0373f3a..08a1f5d 100644
+index 0373f3a..c6007f6 100644
 --- a/app/lib/ui/web/web_view_page.dart
 +++ b/app/lib/ui/web/web_view_page.dart
 @@ -4,12 +4,14 @@ import 'dart:math' as math;
@@ -31620,16 +31620,14 @@ index 0373f3a..08a1f5d 100644
  }
  
  /// Frame width from which DSH Web keeps its own layout: the official client
-@@ -117,9 +126,9 @@ const dshWebDesktopWidth = 1024.0;
- /// sidebar into a drawer and keeps a leading seat in its header row for the
+@@ -118,8 +127,8 @@ const dshWebDesktopWidth = 1024.0;
  /// host's button (`drawer = viewport < 768` in `dsh-client-ui-layout`; the
  /// seat is `.leadingSeat` at top 11 / left 12, with
--/// `--dsh-frame-leading-clearance` making room for it). The seat holds DSH
+ /// `--dsh-frame-leading-clearance` making room for it). The seat holds DSH
 -/// Web's own sidebar opener, so the app's back button takes the far left and
 -/// the seat moves past it ([WebChrome.seat]).
-+/// `--dsh-frame-leading-clearance` making room for it). The seat holds the
-+/// handle's button first and DSH Web's own sidebar opener after it
-+/// ([WebChrome.seat]).
++/// Web's own sidebar opener (the native 原生功能 handle is a row in the
++/// sidebar instead, `assets/web/dsh_web_handle.js`).
  const dshWebDrawerWidth = 768.0;
  
  /// How the app's controls sit on the page.
@@ -31640,13 +31638,13 @@ index 0373f3a..08a1f5d 100644
 -  /// seat in the header row for its sidebar opener, the handle takes the far
 -  /// left of that row and the seat moves past it — no bar of its own, and the
 -  /// page's opener stays where a finger looks for it.
-+  /// seat in the header row; the handle is a button in that seat
-+  /// (`assets/web/dsh_web_handle.js`), laid out in the page — no bar of its
-+  /// own and nothing floating over the title.
++  /// seat in the header row for its sidebar opener; the app adds no bar and
++  /// nothing floating over the title (原生功能 is a sidebar row,
++  /// `assets/web/dsh_web_handle.js`).
    seat,
  
    /// Back and menu inside DSH Web's own header row, which makes room for
-@@ -173,21 +182,15 @@ abstract final class WebChromeMetrics {
+@@ -173,21 +182,14 @@ abstract final class WebChromeMetrics {
    static const officialButton = 28.0;
    static const gap = 8.0;
  
@@ -31654,9 +31652,8 @@ index 0373f3a..08a1f5d 100644
 -  /// (its sidebar opener and header icons are all 28), so it reads as one of
 -  /// them rather than as a bar of its own. Its touch target is its own size,
 -  /// exactly as the page's own controls in that row.
-+  /// [WebChrome.seat]: the handle's button in that row (the page's own
-+  /// `dsh-app-handle`, `assets/web/dsh_web_handle.js`), at the size of the
-+  /// page's own controls there.
++  /// [WebChrome.seat]: the page's own controls in that row (its sidebar
++  /// opener is 28; layout below keeps room for their height).
    static const seatButton = 28.0;
  
 -  /// [WebChrome.seat]: the official seat moves this far right, past the
@@ -31668,14 +31665,14 @@ index 0373f3a..08a1f5d 100644
 -  /// seat (whatever the official UI or a plugin puts in it, at the official
 -  /// 28px + 8px rhythm) and the gap after them.
 -  static const seatClearance = seatLeft + seatShift + officialButton + gap;
-+  /// [WebChrome.seat]: where the page's title starts: past the handle, the
-+  /// official seat (whatever the official UI or a plugin puts in it, at the
-+  /// official 28px + 8px rhythm) and the gap after them.
-+  static const seatClearance = seatLeft + seatButton + gap + officialButton + gap;
++  /// [WebChrome.seat]: where the page's title starts: past the official seat
++  /// (whatever the official UI or a plugin puts in it, at the official
++  /// 28px + 8px rhythm; 12 + 28 + 8 = 48).
++  static const seatClearance = seatLeft + officialButton + gap;
  
    /// [WebChrome.side]: the band above the sidebar and the official icon
    /// rail's width (`computeColumns` collapsedWidth).
-@@ -398,28 +401,28 @@ class WebPageInsets {
+@@ -398,26 +400,15 @@ class WebPageInsets {
        WebChrome.side => 'desktop',
        WebChrome.bar || WebChrome.seat => '',
      };
@@ -31694,13 +31691,12 @@ index 0373f3a..08a1f5d 100644
 -    // layout puts its seat, so a build that lays the seat out differently is
 -    // left exactly as it is (the handle then floats over the page, as before)
 -    // instead of pulling the seat to a place of the app's choosing.
-+    // [WebChrome.seat]: the handle's button is a real child of the frame's
-+    // leading seat (`assets/web/dsh_web_handle.js`), so it lays out in DSH
-+    // Web's own header row — before the sidebar opener, never over the
-+    // title. Both are 28 at 12 / 11 with an 8px gap; the clearance tells the
-+    // page where its title may start (12 + 28 + 8 + 28 + 8 = 84). The
++    // [WebChrome.seat]: nothing of the app's sits in the page's header row
++    // (the handle is a row in the page's sidebar, `assets/web/dsh_web_handle.js`).
++    // The page's own opener stays at 12 / 28, and the clearance tells the
++    // title where it starts after that seat (12 + 28 + 8 = 48). The
 +    // fullscreen right panel has no reserve of its own — its tab strip starts
-+    // at the panel's left edge — so it starts past them too.
++    // at the panel's left edge — so it starts past the seat too.
      final seat = chrome == WebChrome.seat
 -        ? ':root:root [data-slot="root"]>[class*="_frame"][data-sidebar-drawer]'
 +        ? ':root:root [data-slot="root"]>[class*="_frame"]'
@@ -31709,20 +31705,8 @@ index 0373f3a..08a1f5d 100644
 -              '{left:${px(WebChromeMetrics.seatLeft + WebChromeMetrics.seatShift)}!important}'
                ':root:root [data-sidebar-right-panel="fullscreen"] [data-dockkit-strip]'
                '{padding-left:${px(WebChromeMetrics.seatClearance)}!important}'
-+              '.dsh-app-seat{position:absolute;top:${px(WebChromeMetrics.seatTop)};'
-+              'left:${px(WebChromeMetrics.seatLeft)};z-index:15;display:flex;align-items:center}'
-+              '.dsh-app-handle{box-sizing:border-box;flex:none;display:inline-flex;align-items:center;'
-+              'justify-content:center;width:${px(WebChromeMetrics.seatButton)};'
-+              'height:${px(WebChromeMetrics.seatButton)};margin:0 8px 0 0;padding:0;border:0;'
-+              'border-radius:50%;background:transparent;color:var(--dsw-alias-label-primary);'
-+              'cursor:pointer;-webkit-tap-highlight-color:transparent}'
-+              '.dsh-app-handle:hover,.dsh-app-handle:active'
-+              '{background:var(--dsw-alias-interactive-bg-hover)}'
-+              '.dsh-app-handle svg{display:block;width:18px;height:18px}'
          : '';
-     final vars = [
-       '--dsh-app-inset-top:${px(layerTop)}',
-@@ -622,7 +625,7 @@ class WebKeyboard {
+@@ -622,7 +613,7 @@ class WebKeyboard {
    }
  }
  
@@ -31731,7 +31715,7 @@ index 0373f3a..08a1f5d 100644
    late WebViewController _controller;
    late final AppLifecycleListener _lifecycle;
    late final WebViewGuard _guard = WebViewGuard(onGone: _onRendererGone);
-@@ -675,7 +678,6 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -675,7 +666,6 @@ class _WebViewPageState extends State<WebViewPage> {
      _progress = 0;
      _error = null;
      _appliedInsets = null;
@@ -31739,7 +31723,7 @@ index 0373f3a..08a1f5d 100644
      unawaited(_setUp(controller));
    }
  
-@@ -705,10 +707,12 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -705,10 +695,12 @@ class _WebViewPageState extends State<WebViewPage> {
                _set(() => _loading = false);
                _appliedInsets = null;
                _applyInsets();
@@ -31754,19 +31738,19 @@ index 0373f3a..08a1f5d 100644
                if (widget.dshWeb && widget.onSession != null) {
                  unawaited(_injectStateBridge());
                }
-@@ -738,9 +742,8 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -738,9 +730,8 @@ class _WebViewPageState extends State<WebViewPage> {
            controller.addJavaScriptChannel('DshAppCompose', onMessageReceived: (m) => widget.link?._composed(m.message)),
          if (widget.dshWeb && widget.onSession != null)
            controller.addJavaScriptChannel('DshAppState', onMessageReceived: _onState),
 -        // Whether DSH Web's own sidebar drawer covers the page (the seat
 -        // marker steps aside while it does).
 -        if (widget.dshWeb) controller.addJavaScriptChannel('DshAppSidebar', onMessageReceived: _onSidebar),
-+        // The handle in DSH Web's header row (`assets/web/dsh_web_handle.js`).
++        // 原生功能: the sidebar row above 插件 (`assets/web/dsh_web_handle.js`).
 +        if (widget.dshWeb) controller.addJavaScriptChannel('DshAppHandle', onMessageReceived: _onHandle),
        ].map((f) => f.catchError((_) {})),
      );
      if (!mounted || controller != _controller) return;
-@@ -797,10 +800,6 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -797,10 +788,6 @@ class _WebViewPageState extends State<WebViewPage> {
    /// Whether [WebViewPage.openTarget] was handed to the page already.
    bool _targetSent = false;
  
@@ -31777,7 +31761,7 @@ index 0373f3a..08a1f5d 100644
    /// Runs on every load: a session hop reloads the page and the bridge
    /// picks the rest of the target up from there. A load that failed
    /// finished on the WebView's own error page: the target and the
-@@ -843,24 +842,35 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -843,24 +830,34 @@ class _WebViewPageState extends State<WebViewPage> {
      }
    }
  
@@ -31785,10 +31769,9 @@ index 0373f3a..08a1f5d 100644
 -  /// (`assets/web/dsh_web_sidebar.js`).
 -  static Future<String> _sidebarBridge() =>
 -      _source('sidebar', () => rootBundle.loadString('assets/web/dsh_web_sidebar.js', cache: false));
-+  /// The handle in DSH Web's own header row: a button laid out in the
-+  /// frame's leading seat (`assets/web/dsh_web_handle.js`), before the
-+  /// page's sidebar opener. Tapping it opens the same sheet the native
-+  /// handle offers: 切回原生界面 · App 设置 · 切换主机.
++  /// 原生功能: a row in DSH Web's sidebar, right above 插件, styled like
++  /// the page's own sidebar rows (`assets/web/dsh_web_handle.js`). Tapping
++  /// it opens the native sheet: 切回原生界面 · App 设置 · 切换主机.
 +  static Future<String> get _handleBridge =>
 +      _source('handle', () => rootBundle.loadString('assets/web/dsh_web_handle.js', cache: false));
  
@@ -31824,7 +31807,7 @@ index 0373f3a..08a1f5d 100644
    }
  
    /// Session tracking (`assets/web/dsh_web_state.js`).
-@@ -962,11 +972,19 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -962,11 +959,19 @@ class _WebViewPageState extends State<WebViewPage> {
    /// (`"SF Mono", "JetBrains Mono", … Courier`) finds nothing on Android
    /// until `Courier`, which Android maps to a wide typewriter face.
    static Future<String> _phoneLayout() => _source('phone', () async {
@@ -31849,7 +31832,7 @@ index 0373f3a..08a1f5d 100644
      final css = fontFace + await rootBundle.loadString('assets/web/dsh_web_phone.css', cache: false);
      final js = await rootBundle.loadString('assets/web/dsh_web_phone.js', cache: false);
      return [
-@@ -980,11 +998,21 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -980,11 +985,21 @@ class _WebViewPageState extends State<WebViewPage> {
      ].join('\n');
    });
  
@@ -31872,7 +31855,7 @@ index 0373f3a..08a1f5d 100644
      }
    }
  
-@@ -1001,6 +1029,7 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -1001,6 +1016,7 @@ class _WebViewPageState extends State<WebViewPage> {
  
    void _onHide() {
      _hiddenAt = DateTime.now();
@@ -31880,18 +31863,18 @@ index 0373f3a..08a1f5d 100644
      _appHidden = true;
      _syncPause();
    }
-@@ -1191,7 +1220,9 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -1191,7 +1207,9 @@ class _WebViewPageState extends State<WebViewPage> {
                    ),
                  ),
                switch (insets.chrome) {
 -                WebChrome.seat => _seatControls(padding),
-+                // The handle is the page's own button in its header row now
-+                // (`assets/web/dsh_web_handle.js`): nothing floats here.
++                // Nothing of the app's floats here: 原生功能 is a sidebar
++                // row (`assets/web/dsh_web_handle.js`).
 +                WebChrome.seat => const SizedBox.shrink(),
                  WebChrome.inline => _inlineControls(padding, hidden: insets.compact),
                  WebChrome.side => _sideControls(padding),
                  WebChrome.bar => _bar(context, padding),
-@@ -1203,31 +1234,6 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -1203,31 +1221,6 @@ class _WebViewPageState extends State<WebViewPage> {
      );
    }
  
@@ -32308,7 +32291,7 @@ index c9dc611..0000000
 -  });
 -}
 diff --git a/app/test/web/web_view_page_test.dart b/app/test/web/web_view_page_test.dart
-index f72b4de..d219227 100644
+index f72b4de..11af481 100644
 --- a/app/test/web/web_view_page_test.dart
 +++ b/app/test/web/web_view_page_test.dart
 @@ -12,7 +12,6 @@ import 'dart:convert';
@@ -32319,42 +32302,49 @@ index f72b4de..d219227 100644
  import 'package:dsh_app/ui/web/web_view_page.dart';
  import 'package:flutter/material.dart';
  import 'package:flutter_test/flutter_test.dart';
-@@ -136,16 +135,18 @@ void main() {
+@@ -136,20 +135,21 @@ void main() {
        expect(_resolve(_phoneLandscape, dshWeb: false, adapt: false).chrome, WebChrome.bar);
      });
  
 -    test("DSH Web as shipped on a phone: the handle takes the far left, the page's own opener moves past it", () {
-+    test("DSH Web as shipped on a phone: the handle lives in the page's own header row", () {
++    test("DSH Web as shipped on a phone: the header keeps only the page's own seat", () {
        final i = _resolve(_phonePortrait, adapt: false);
        // The page starts under the status bar: its drawer layout keeps the
 -      // leading room (11 down, 12 from the side) for the handle.
-+      // leading seat (11 down, 12 from the side) for the handle and its
-+      // own sidebar opener.
++      // leading seat (11 down, 12 from the side) for its own sidebar opener.
        expect((i.chrome, i.rootTop, i.left), (WebChrome.seat, 52, 0));
        expect(i.layerTop, 52 + WebChromeMetrics.seatTop + WebChromeMetrics.seatButton + 6);
 -      // The official seat holds DSH Web's own sidebar opener: it moves past
 -      // the marker instead of under it (12 → 48), one row.
 -      expect(i.script, contains('[data-sidebar-drawer]>[data-shell-leading]{left:48.0px!important}'));
 -      // The reserve covers marker, gap, the official opener and the gap after
-+      // The seat stays where the official layout puts it: the handle is a
-+      // button laid out inside it, not a layer pushing the seat aside.
+-      // it: 84 (the official layout's own 48 is 12 + 28 + 8).
+-      expect(i.script, contains('--dsh-frame-leading-clearance:84.0px'));
+-      // The fullscreen right panel's tab strip starts past them too.
+-      expect(i.script, contains('padding-left:84.0px!important'));
++      // Nothing of the app's sits in or moves the page's seat.
 +      expect(i.script, isNot(contains('[data-shell-leading]{left:')));
-+      expect(i.script, contains('.dsh-app-handle{'));
-+      // The reserve covers handle, gap, the official opener and the gap after
-       // it: 84 (the official layout's own 48 is 12 + 28 + 8).
-       expect(i.script, contains('--dsh-frame-leading-clearance:84.0px'));
-       // The fullscreen right panel's tab strip starts past them too.
-@@ -247,69 +248,21 @@ void main() {
++      expect(i.script, isNot(contains('.dsh-app-handle{')));
++      expect(i.script, isNot(contains('.dsh-app-seat{')));
++      // The reserve covers the official opener and the gap after it:
++      // 48 (12 + 28 + 8).
++      expect(i.script, contains('--dsh-frame-leading-clearance:48.0px'));
++      // The fullscreen right panel's tab strip starts past it too.
++      expect(i.script, contains('padding-left:48.0px!important'));
+       // The official layout stays: no app layout attribute.
+       expect(i.script, contains("removeAttribute('data-dsh-app-layout')"));
+       expect(i.script, isNot(contains("setAttribute('data-dsh-app-layout'")));
+@@ -247,69 +247,20 @@ void main() {
        expect(_platform.controller.insetsScript, contains('left:52.0px'));
      });
  
 -    testWidgets('DSH Web as shipped on a phone: the app\'s mark sits left of the page\'s own opener', (tester) async {
-+    testWidgets('DSH Web as shipped on a phone: the page lays out the handle, nothing floats over it', (tester) async {
++    testWidgets('DSH Web as shipped on a phone: nothing floats; 原生功能 is a sidebar row', (tester) async {
        await _pump(tester, _phonePortrait, phoneLayout: false);
 -      // Its own drawer layout keeps the leading room; no bar above the page.
 -      expect(find.byKey(const ValueKey('web-controls-seat')), findsOneWidget);
-+      // Its own drawer layout keeps the leading seat; no bar and no layer
-+      // over the title: the handle is the page's own button in that seat.
++      // Its own drawer layout keeps the leading seat for its opener; no bar
++      // and no layer over the title.
 +      expect(find.byKey(const ValueKey('web-controls-seat')), findsNothing);
        expect(find.byKey(const ValueKey('web-controls-bar')), findsNothing);
 -      // A page with no handle still seats one mark of the app: the same round
@@ -32376,7 +32366,7 @@ index f72b4de..d219227 100644
 -        _platform.controller.insetsScript,
 -        contains('[data-sidebar-drawer]>[data-shell-leading]{left:48.0px!important}'),
 -      );
-       expect(_platform.controller.insetsScript, contains('--dsh-frame-leading-clearance:84.0px'));
+-      expect(_platform.controller.insetsScript, contains('--dsh-frame-leading-clearance:84.0px'));
 -      expect(
 -        back.right,
 -        lessThan(WebChromeMetrics.seatLeft + WebChromeMetrics.seatShift),
@@ -32411,7 +32401,7 @@ index f72b4de..d219227 100644
 -      expect(_platform.controller.channels, contains('DshAppSidebar'));
 -      // The bridge loads from the asset bundle: real time, then frames.
 -      for (var i = 0; i < 40 && !_platform.controller.scripts.any((s) => s.contains('__dshAppSidebar')); i++) {
-+      expect(_platform.controller.insetsScript, contains('.dsh-app-handle{'));
++      expect(_platform.controller.insetsScript, contains('--dsh-frame-leading-clearance:48.0px'));
 +      // The bridge loads from the asset bundle and answers over its channel.
 +      expect(_platform.controller.channels, contains('DshAppHandle'));
 +      for (var i = 0; i < 40 && !_platform.controller.scripts.any((s) => s.contains('__dshAppHandle')); i++) {
