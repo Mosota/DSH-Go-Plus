@@ -18474,10 +18474,10 @@ index fdd46a7..a610b08 100644
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt
 new file mode 100644
-index 0000000..4a0c834
+index 0000000..efad7a2
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,211 @@
 +package io.github.ccch1mneyyy.dsh_app.runtime
 +
 +import android.content.Context
@@ -18526,15 +18526,56 @@ index 0000000..4a0c834
 +        startAsync(app, DshService.isRunning)
 +    }
 +
-+    /** The engine was stopped on purpose: kill the watchdog and revoke the exemptions. */
-+    fun stopAsync(context: Context, revoke: Boolean = true) {
++    /** The engine was stopped on purpose: kill the watchdog (the system exemptions stay). */
++    fun stopAsync(context: Context) {
 +        val app = context.applicationContext
-+        worker.execute { runCatching { stopNow(app, revoke) } }
++        worker.execute { runCatching { stopNow(app) } }
 +    }
 +
 +    /** The engine was stopped on purpose: its watchdog must not start it again. */
 +    fun onEngineStopped(context: Context) {
-+        stopAsync(context, revoke = false)
++        stopAsync(context)
++    }
++
++    /**
++     * The effective channel (root / shell / shizuku / adb), not the legacy `mode` field:
++     * that one reports root as "off", which used to make this object undo the user's
++     * battery-optimization exemption and skip the watchdog on every root phone.
++     */
++    private fun channelState(context: Context): Pair<String, Boolean> {
++        val app = context.applicationContext
++        val status = BackgroundControl.get(app).status()
++        val priv = status["privileged"] as? Map<*, *>
++        val mode = (priv?.get("mode") as? String) ?: (status["mode"] as? String) ?: "off"
++        val ready = (priv?.get("ready") as? Boolean) ?: (status["ready"] == true)
++        return mode to ready
++    }
++
++    /**
++     * Applies the exemptions now (device-idle whitelist, background app ops, active standby
++     * bucket): the 一键放行 action of 设置 › 后台运行. Only ever adds, never revokes.
++     */
++    fun forceExempt(context: Context): Boolean {
++        val app = context.applicationContext
++        val (mode, ready) = channelState(app)
++        if (mode == "off" || !ready) return false
++        val done = java.util.concurrent.CountDownLatch(1)
++        var ok = false
++        worker.execute {
++            try {
++                val bg = BackgroundControl.get(app)
++                applyExemptions(app, bg)
++                lastExempt = System.currentTimeMillis()
++                ok = true
++            } catch (e: Throwable) {
++                Log.i(TAG, "forceExempt failed: ${e.javaClass.simpleName}")
++            } finally {
++                done.countDown()
++            }
++        }
++        runCatching { done.await(30, java.util.concurrent.TimeUnit.SECONDS) }
++        if (ok) startAsync(app, DshService.isRunning)
++        return ok
 +    }
 +
 +    /** The service itself is going away; the watchdog must survive it. */
@@ -18542,13 +18583,13 @@ index 0000000..4a0c834
 +
 +    private fun startNow(app: Context, engineRunning: Boolean) {
 +        val bg = BackgroundControl.get(app)
-+        val status = bg.status()
-+        val mode = status["mode"] as? String
-+        val ready = status["ready"] == true
-+        if (mode == null || mode == "off" || !ready) {
-+            // Channel gone: try to undo the exemptions with the last usable channel; the flag
-+            // makes the watchdog exit on its next loop even when `kill` cannot be delivered.
-+            stopNow(app, revoke = true)
++        val (mode, ready) = channelState(app)
++        if (mode == "off" || !ready) {
++            // Channel gone: the watchdog exits on its next loop (its flag file is removed).
++            // The system exemptions (battery-optimization whitelist, app ops) are left alone:
++            // they belong to the user, and revoking them made a root phone's 电池优化 come
++            // back on every minute.
++            stopNow(app)
 +            return
 +        }
 +        runCatching {
@@ -18569,11 +18610,9 @@ index 0000000..4a0c834
 +        startWatchdog(app, bg, WATCH_SECONDS)
 +    }
 +
-+    private fun stopNow(app: Context, revoke: Boolean) {
++    private fun stopNow(app: Context) {
 +        flag(app).delete()
-+        val bg = BackgroundControl.get(app)
-+        stopWatchdog(app, bg)
-+        if (revoke) revokeExemptions(app, bg)
++        stopWatchdog(app, BackgroundControl.get(app))
 +        lastInterval = -1
 +    }
 +
@@ -18622,15 +18661,6 @@ index 0000000..4a0c834
 +        )
 +        commands += "cmd power set-fixed-performance-mode-enabled true"
 +        for (cmd in commands) okTwice(bg, cmd)
-+    }
-+
-+    private fun revokeExemptions(app: Context, bg: BackgroundControl) {
-+        for (cmd in listOf(
-+            "cmd deviceidle whitelist -$PKG",
-+            "cmd appops set $PKG RUN_ANY_IN_BACKGROUND default",
-+            "cmd appops set $PKG RUN_IN_BACKGROUND default",
-+            "am set-standby-bucket $PKG rare",
-+        )) okTwice(bg, cmd)
 +    }
 +
 +    /** Once, and once again if it failed: a channel that just came up may refuse the first call. */
@@ -18886,7 +18916,7 @@ index 187620c..d543b18 100644
              val env = envJson.keys().asSequence().associateWith { envJson.getString(it) }
              return RuntimeManifest(
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimePlugin.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimePlugin.kt
-index b823148..264101a 100644
+index b823148..91a8fa0 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimePlugin.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimePlugin.kt
 @@ -33,6 +33,12 @@ class RuntimePlugin :
@@ -18938,6 +18968,19 @@ index b823148..264101a 100644
              "reset" -> controller.reset(ResetKeep.fromWire(call.argument<List<String>>("keep").orEmpty())) { error ->
                  if (error == null) result.success(null) else result.error(runtimeErrorCode(error, "reset_failed"), error.message, null)
              }
+@@ -242,6 +277,12 @@ class RuntimePlugin :
+                 result.success(pm.isIgnoringBatteryOptimizations(appContext.packageName))
+             }
+             "requestBatteryExempt" -> result.success(requestBatteryExempt())
++            "keepAliveExempt" -> {
++                // Runs `cmd deviceidle whitelist` etc. through the privileged channel: off the
++                // main thread, up to a few seconds per command.
++                val caller = result
++                Thread({ caller.success(runCatching { KeepAliveGuard.forceExempt(appContext) }.getOrDefault(false)) }, "dsh-exempt").start()
++            }
+             "backgroundProtection" -> result.success(protection.status())
+             "setBackgroundProtection" -> setBackgroundProtection(call, result)
+             "openBackgroundProtectionSettings" -> result.success(openBackgroundProtectionSettings())
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 index 0ca549f..869547f 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
@@ -19175,6 +19218,29 @@ index 0ca549f..869547f 100644
      /** (Re)creates the dev view's links; nothing else lives in that directory. */
      fun writeDevView(view: DevView) {
          val dir = File(view.directory)
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/VendorSettings.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/VendorSettings.kt
+index 310bbf3..cf9c17f 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/VendorSettings.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/VendorSettings.kt
+@@ -128,6 +128,18 @@ object VendorSettings {
+         } else {
+             emptyList()
+         }
++        // ColorOS / OxygenOS: 电池 › 应用耗电管理 list, and 自启动管理. The per-app page itself
++        // has no stable exported activity, so the list plus the app's own details page (the
++        // fallback) is what a tap can open.
++        OPPO -> when (switch) {
++            Switch.BACKGROUND -> listOf(
++                Page("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity"),
++            )
++            Switch.AUTOSTART -> listOf(
++                Page("com.oplus.battery", "com.oplus.startupapp.view.StartupAppListActivity"),
++            )
++            Switch.POPUP -> emptyList()
++        }
+         else -> emptyList()
+     }
+ }
 diff --git a/app/android/app/src/main/res/values-zh/i18n_strings.xml b/app/android/app/src/main/res/values-zh/i18n_strings.xml
 index 3ab0932..b950b6a 100644
 --- a/app/android/app/src/main/res/values-zh/i18n_strings.xml
@@ -20519,7 +20585,7 @@ index 86f0352..e9b0586 100644
      'visualReplies': s.visualReplies,
    };
 diff --git a/app/lib/l10n/app_en.arb b/app/lib/l10n/app_en.arb
-index 17a4b14..564772d 100644
+index 17a4b14..f9161dd 100644
 --- a/app/lib/l10n/app_en.arb
 +++ b/app/lib/l10n/app_en.arb
 @@ -3,8 +3,8 @@
@@ -21265,7 +21331,19 @@ index 17a4b14..564772d 100644
    "pluginsThisHost": "This host",
    "pluginsUninstall": "Uninstall",
    "pluginsUninstalledNamed": "Uninstalled “{title}”",
-@@ -5391,20 +5405,22 @@
+@@ -5362,6 +5376,11 @@
+   "pluginsBackgroundDescription": "Let chats finish in the background",
+   "pluginsSystem": "System",
+   "pluginsSystemBatteryOptimization": "System battery optimization",
++  "pluginsBatteryOptimizationHint": "Tap to turn it off, then choose “Allow” in the system dialog",
++  "pluginsChannelAllow": "Allow with the privileged channel",
++  "pluginsChannelAllowHint": "Adds the app to the system whitelist and allows background networking (needs the root / shell channel)",
++  "pluginsChannelAllowDone": "Allowed: on the system whitelist and allowed to run in the background",
++  "pluginsChannelAllowFailed": "The privileged channel is not ready; enable the root or shell channel first",
+   "pluginsTurnedOff": "Off",
+   "pluginsNotTurnedOff": "On",
+   "pluginsStayOnline": "Stay online",
+@@ -5391,20 +5410,22 @@
    "pluginsNotificationsBlocked": "Blocked by system",
    "pluginsTurnedOn": "On",
    "pluginsNotifications": "Notifications",
@@ -21293,7 +21371,7 @@ index 17a4b14..564772d 100644
    "pluginsReplyPreview": "Include the start of the reply",
    "pluginsErrorOrStopped": "Error or stopped",
    "pluginsErrorOrStoppedDescription": "Request failed, engine restarted, or stopped",
-@@ -5452,7 +5468,7 @@
+@@ -5452,7 +5473,7 @@
    "pluginsEngineRestartToApply": "Restart the engine to apply",
    "pluginsRemoteRestartToApply": "Restart DSH on {host} to apply",
    "pluginsImportedCount": "{count, plural, =1{Imported 1 item} other{Imported {count} items}}",
@@ -21302,7 +21380,7 @@ index 17a4b14..564772d 100644
    "pluginsSharePlugin": "Share plugin",
    "pluginsPluginCount": "{count, plural, =1{1 plugin} other{{count} plugins}}",
    "pluginsSettingsCount": "{count, plural, =1{1 setting} other{{count} settings}}",
-@@ -5469,7 +5485,7 @@
+@@ -5469,7 +5490,7 @@
    "pluginsShareDamaged": "This share code is incomplete or damaged",
    "pluginsShareFileReadFailed": "Couldn’t read this file",
    "pluginsShareOpenFailed": "Couldn’t open this share code",
@@ -21311,7 +21389,7 @@ index 17a4b14..564772d 100644
    "pluginsShareSheetOpenFailed": "Couldn’t open sharing",
    "pluginsSavePermissionDenied": "Couldn’t save without storage permission",
    "pluginsQrCode": "QR code",
-@@ -5481,8 +5497,8 @@
+@@ -5481,8 +5502,8 @@
    "pluginsGistPermissionNeeded": "Gist permission required",
    "pluginsGenerateGistLink": "Create Gist link",
    "pluginsShareQrCode": "Share code QR code",
@@ -21322,7 +21400,7 @@ index 17a4b14..564772d 100644
    "pluginsUninstalledRestartLocal": "Uninstalled “{title}”. Restart the engine to finish removing it.",
    "pluginsUninstalledRestartRemote": "Uninstalled “{title}”. Restart DSH on {host} to finish removing it.",
    "pluginsEnableFailed": "Couldn’t enable",
-@@ -5491,11 +5507,11 @@
+@@ -5491,11 +5512,11 @@
    "pluginsEnabledRestartRemote": "Enabled. Restart DSH on {host} to apply.",
    "pluginsDisabledRestartLocal": "Disabled. Restart the engine to apply.",
    "pluginsDisabledRestartRemote": "Disabled. Restart DSH on {host} to apply.",
@@ -21339,7 +21417,7 @@ index 17a4b14..564772d 100644
    "pluginsSelectedQrCount": "{count, plural, =1{1 item selected} other{{count} items selected}} · QR code available",
    "pluginsSelectedFileCount": "{count, plural, =1{1 item selected} other{{count} items selected}} · Share as a file",
    "pluginsListSeparator": ", ",
-@@ -5551,7 +5567,7 @@
+@@ -5551,7 +5572,7 @@
    "plugslotsPanelOffline": "Can't reach the plugin",
    "plugslotsIssueTooMany": "Up to {max}; the rest are hidden",
    "plugslotsIssueTrimmed": "Over {max} characters; shortened",
@@ -21348,7 +21426,7 @@ index 17a4b14..564772d 100644
    "plugslotsIssueNewerProtocol": "Needs a newer app",
    "plugslotsIssueUnknownIcon": "Unknown icon; using the default",
    "plugslotsIssueUnknownEffect": "Unsupported effect \"{name}\"",
-@@ -5742,7 +5758,7 @@
+@@ -5742,7 +5763,7 @@
    "remoteErrConnectionReplaced": "Remote connection was replaced",
    "remoteErrHostRejected": "Host declined the connection",
    "remoteErrHostNotOwned": "Host isn’t in your DSH Remote account",
@@ -21357,7 +21435,7 @@ index 17a4b14..564772d 100644
    "remoteErrVersionIncompatible": "Update DSH or the remote plugin on the host",
    "remoteErrSignInTimeout": "Sign-in timed out",
    "remoteSignInCancelled": "Sign-in cancelled",
-@@ -6162,58 +6178,58 @@
+@@ -6162,58 +6183,58 @@
    "remoteCompactHistoryHint": "Trims tool details in older messages while keeping live replies and approvals intact.\n\nApplies after switching hosts or restarting the app; older hosts still send full history.",
    "searchKwRemoteCompactHistory": "compact slim lite history tools transfer bandwidth remote",
    "remotePairEntry": "Pair a computer by scanning",
@@ -21437,7 +21515,7 @@ index 17a4b14..564772d 100644
    "stateWorkspaceFilesHint": "Files uploaded to the current workspace:",
    "stateRemoteUploadNameInvalid": "The host rejected the filename. Shorten it or remove special characters and try again.",
    "stateRemoteUploadWorkspaceUnavailable": "This chat has no writable working directory",
-@@ -6244,15 +6260,15 @@
+@@ -6244,15 +6265,15 @@
    "riskAllowForChatBody": "Commands and changes in this chat run without asking. Turn it off above the message box anytime.",
    "riskAllowForChatAction": "Allow all",
    "riskPetOverlayTitle": "Show over other apps?",
@@ -21458,7 +21536,7 @@ index 17a4b14..564772d 100644
    "askAiQuestionPhoneControl": "How does phone control work, and what are the risks?",
    "askAiQuestionPhoneAlways": "What changes with “Always skip confirmation” in phone control, and how is it riskier than asking each time?",
    "askAiQuestionAppRules": "What is the app list in phone control for, and what are the risks of allowing banking and payment apps?",
-@@ -6735,7 +6751,7 @@
+@@ -6735,7 +6756,7 @@
    "shellJsonStringNewline": "Strings can’t contain literal line breaks",
    "shellJsonControlCharacter": "String contains a control character",
    "shellJsonBadNumber": "Invalid number format",
@@ -21467,7 +21545,7 @@ index 17a4b14..564772d 100644
    "shellSkillInstallDirectory": "1. Create the target folder `$DSH_HOME/skills/{skill}/` if needed (or `~/.dsh/skills/{skill}/` if DSH_HOME isn’t set).",
    "shellSkillInstallFiles": "2. Write each file below at its given relative path, keeping the contents exactly as provided.",
    "shellSkillInstallConfirm": "4. Tell me when it’s installed.",
-@@ -7036,8 +7052,8 @@
+@@ -7036,8 +7057,8 @@
    "speechCallVisualMono": "Line",
    "speechCallVisualGlass": "Orb",
    "speechInsecure": "Service URL isn't HTTPS—won't send your key.",
@@ -21478,7 +21556,7 @@ index 17a4b14..564772d 100644
    "starPromptPlea": "Pretty please~ It really matters!!",
    "starPromptBody2": "Looks like you like it here! A Star takes a few seconds, helps more people find DSH Go, and keeps this little whale going!",
    "starPromptPlea2": "Just one star from you~",
-@@ -7050,19 +7066,22 @@
+@@ -7050,19 +7071,22 @@
    "starPromptStar": "Star it on GitHub",
    "starPromptDone": "Already starred",
    "starPromptLater": "Maybe later",
@@ -21505,7 +21583,7 @@ index 17a4b14..564772d 100644
    "stateStoragePermission": "No storage permission to save to Downloads",
    "stateDiagnosticsStorageFull": "Not enough storage to create the diagnostics bundle",
    "stateDiagnosticsExportFailed": "Couldn’t export diagnostics bundle",
-@@ -7843,7 +7862,7 @@
+@@ -7843,7 +7867,7 @@
    "tavernStorybookShare": "Share the image",
    "tavernStorybookEarlier": "{count, plural, =1{1 earlier line is} other{{count} earlier lines are}} left out of the image; export the e-book for all of it.",
    "tavernStorybookEarlierShort": "… {count, plural, =1{1 line} other{{count} lines}} before this …",
@@ -21514,7 +21592,7 @@ index 17a4b14..564772d 100644
    "tavernStorybookContents": "Contents",
    "tavernStorybookChapter": "Chapter {n}",
    "tavernStorybookSaved": "Saved to photos",
-@@ -8672,8 +8691,8 @@
+@@ -8672,8 +8696,8 @@
    "tavernScriptSourcePreset": "Preset",
    "tavernScriptSourceCard": "Card",
    "tavernChatScriptsSkipped": "{count, plural, =1{A script didn't run} other{{count} scripts didn't run}}",
@@ -21525,7 +21603,7 @@ index 17a4b14..564772d 100644
    "updateAutoCheckDaily": "Once a day",
    "updateTileDownloading": "Downloading",
    "updateTileDownloadingPercent": "Downloading {percent}%",
-@@ -8699,13 +8718,13 @@
+@@ -8699,13 +8723,13 @@
    "updateFreeSpaceRetry": "Free up space and try again.",
    "updateSpaceRequired": "About {size} of free space needed. Free up space and try again.",
    "updateSettingsOpenFailed": "Couldn’t open system settings",
@@ -21541,7 +21619,7 @@ index 17a4b14..564772d 100644
    "updateWrongPackage": "This isn’t a DSH package",
    "updateWrongPackageMessage": "The wrong file was downloaded and deleted. Try again later.",
    "updateDowngradeBlocked": "Can’t install an older version",
-@@ -8715,7 +8734,7 @@
+@@ -8715,7 +8739,7 @@
    "updatePackageCorrupt": "Package is damaged",
    "updatePackageCorruptMessage": "It was deleted. Download it again.",
    "updateInstallBlocked": "Installation blocked",
@@ -21550,7 +21628,7 @@ index 17a4b14..564772d 100644
    "updateInstallIncomplete": "Installation incomplete",
    "updateInstallIncompleteMessage": "Try again, or download from the release page.",
    "updateBrowserOpenFailed": "Couldn’t open your browser. Visit {host}{path} manually.",
-@@ -8724,7 +8743,7 @@
+@@ -8724,7 +8748,7 @@
    "updateNewVersionFound": "New version available",
    "updateReleaseNotes": "What’s new",
    "updateNoReleaseNotes": "No release notes for this version.",
@@ -21559,7 +21637,7 @@ index 17a4b14..564772d 100644
    "updateNoCompatiblePackage": "No package for this phone",
    "updateDownloading": "Downloading",
    "updateDownloadSource": "Via {source}",
-@@ -8735,7 +8754,7 @@
+@@ -8735,7 +8759,7 @@
    "updateConfirmInstallNote": "Confirm installation in the system prompt",
    "updatePackageDownloaded": "Package downloaded",
    "updateReadyToInstall": "Verified and ready to install.",
@@ -21568,7 +21646,7 @@ index 17a4b14..564772d 100644
    "updateAllowInstallMessage": "Turn on “Install unknown apps” in system settings. Installation resumes when you return.",
    "updateOpenReleasePage": "Open release page",
    "updateUpdateNow": "Update now",
-@@ -8744,7 +8763,7 @@
+@@ -8744,7 +8768,7 @@
    "updateSystemInstallerFailed": "Couldn't open the system installer",
    "updateExportApk": "Save the package",
    "updateExportApkTitle": "Save the package?",
@@ -21577,7 +21655,7 @@ index 17a4b14..564772d 100644
    "updateExportApkDone": "Saved to Downloads/{path}",
    "updateExportApkFailed": "Couldn't save the package",
    "updateStarProject": "Star it",
-@@ -8757,15 +8776,15 @@
+@@ -8757,15 +8781,15 @@
    "updateNoPackage": "No package for this release yet. Check the release page.",
    "updateDownloadingPercent": "Downloading {percent}%",
    "usageStatsTitle": "Send anonymous usage stats",
@@ -21599,7 +21677,7 @@ index 17a4b14..564772d 100644
    "viewArtifactSaved": "Saved to {value}",
    "viewDownloadFolder": "Downloads/",
    "viewArtifactNoPreview": "Can’t preview",
-@@ -8805,7 +8824,7 @@
+@@ -8805,7 +8829,7 @@
    "viewBalanceChecking": "Checking balance…",
    "viewBalanceCheckFailed": "Can’t check balance right now",
    "viewBalanceNoAlert": "Off",
@@ -21608,7 +21686,7 @@ index 17a4b14..564772d 100644
    "viewBalanceTurnOff": "Turn off",
    "viewBalanceBelow": "Below {value}",
    "viewBalanceAlert": "Low balance alert",
-@@ -8825,7 +8844,7 @@
+@@ -8825,7 +8849,7 @@
    "viewChartLine": "Line chart",
    "viewChartDonut": "Donut chart",
    "viewUiResendMessage": "The previous dsh-ui view couldn’t be displayed: {value}. Fix it and resend.",
@@ -21617,7 +21695,7 @@ index 17a4b14..564772d 100644
    "viewUiEmptyCode": "Code block is empty",
    "viewUiInvalidJson": "Invalid JSON ({message})",
    "viewUiJsonRepaired": "Comments or trailing commas ignored",
-@@ -8836,10 +8855,10 @@
+@@ -8836,10 +8860,10 @@
    "viewUiAvailableTypes": "{first}; available: {second}",
    "viewUiExpectedChildren": "Expected an array of 1 to {limit} components",
    "viewUiHiddenItems": "Truncated: {count, plural, =1{1 more item hidden} other{{count} more items hidden}}",
@@ -21631,7 +21709,7 @@ index 17a4b14..564772d 100644
    "viewUiTextTruncated": "Truncated: text too long",
    "viewUiExpectedFinite": "Expected a finite number",
    "viewUiYes": "Yes",
-@@ -8848,37 +8867,37 @@
+@@ -8848,37 +8872,37 @@
    "viewUiUnknownTone": "Unknown tone {value}, ignored; available: good, warn, bad",
    "viewUiUnknownChart": "Unknown chart {value}, drawn as bars; available: bar, hbar, line, donut",
    "viewUiExpectedCategories": "Expected a non-empty array of labels",
@@ -21676,7 +21754,7 @@ index 17a4b14..564772d 100644
    "viewUiFirstOptions": "Truncated: showing only the first {limit, plural, =1{1 option} other{{limit} options}}",
    "viewUiDuplicateLabel": "Duplicate label {value}; skipped",
    "viewUiNoOptions": "No usable options",
-@@ -8932,7 +8951,7 @@
+@@ -8932,7 +8956,7 @@
    "viewTipTitleDetails": "Tap the chat title for changes, files and a terminal",
    "viewTipContextRing": "The ring by Send shows context use — tap it for details",
    "viewTipDrawerMenu": "Long-press a chat in the sidebar to pin, rename or archive it",
@@ -21685,7 +21763,7 @@ index 17a4b14..564772d 100644
    "viewTipSettingsSearch": "Long-press Settings in the sidebar to search settings",
    "viewTipQuickPanel": "Swipe left on a chat to open the quick panel",
    "viewTipFolderNewChat": "Long-press a folder in the sidebar to start a chat inside it",
-@@ -8945,7 +8964,7 @@
+@@ -8945,7 +8969,7 @@
    "viewTipImageZoom": "In the image viewer, double-tap or pinch to zoom; long-press to save",
    "viewTipQueuedRecall": "A queued message can be pulled back into the composer to edit",
    "viewTipKeyboard": "With a keyboard: Ctrl+Enter sends, Esc twice stops",
@@ -21694,7 +21772,7 @@ index 17a4b14..564772d 100644
    "viewTipShareSelect": "When sharing a chat, long-press and slide to pick several messages at once",
    "viewTipChartDrag": "Drag across a chart in a reply to read each point",
    "viewTipCopyPath": "Long-press a file in a changes card to copy its path",
-@@ -9011,11 +9030,11 @@
+@@ -9011,11 +9035,11 @@
    "viewModelEnterKey": "Enter API key",
    "viewModelAddProvider": "Add provider",
    "viewModelNone": "No models available",
@@ -21708,7 +21786,7 @@ index 17a4b14..564772d 100644
    "viewContinueUser": "\n## User\n\n",
    "viewImageCount": "{count, plural, =1{1 image} other{{count} images}}",
    "viewContinueAttachments": "\n(Attachments: {value})\n",
-@@ -9031,11 +9050,11 @@
+@@ -9031,11 +9055,11 @@
    "viewShareNoPermission": "No storage permission. Couldn’t save.",
    "viewShareOpenFailed": "Couldn’t open share sheet",
    "viewShareLinkFailed": "Couldn’t create link. Try again later.",
@@ -21722,7 +21800,7 @@ index 17a4b14..564772d 100644
    "viewShareWebHint": "Opens in any browser, even offline",
    "viewShareMarkdownHint": "Plain text, readable anywhere",
    "viewShareLinkHint": "End-to-end encrypted. The server can’t see your content.",
-@@ -9399,7 +9418,7 @@
+@@ -9399,7 +9423,7 @@
    "workshopAbout": "About",
    "workshopNoDescription": "The author didn't write a description.",
    "workshopSource": "Source",
@@ -21732,7 +21810,7 @@ index 17a4b14..564772d 100644
    "workshopUpdateTo": "Update to {version}",
    "workshopInstalledWithdrawn": "The version you installed has been withdrawn. It still works; update if a newer version is listed, otherwise consider removing it.",
 diff --git a/app/lib/l10n/app_zh.arb b/app/lib/l10n/app_zh.arb
-index 0572969..180cccf 100644
+index 0572969..1ee73fc 100644
 --- a/app/lib/l10n/app_zh.arb
 +++ b/app/lib/l10n/app_zh.arb
 @@ -3,8 +3,8 @@
@@ -22566,7 +22644,19 @@ index 0572969..180cccf 100644
    "@pluginsUninstallExplanation": {
      "placeholders": {
        "host": {
-@@ -10151,20 +10179,22 @@
+@@ -10101,6 +10129,11 @@
+   "pluginsBackgroundDescription": "让对话在后台也能跑完",
+   "pluginsSystem": "系统",
+   "pluginsSystemBatteryOptimization": "系统电池优化",
++  "pluginsBatteryOptimizationHint": "点这里关闭：系统弹窗里点「允许」",
++  "pluginsChannelAllow": "通过特权通道一键放行",
++  "pluginsChannelAllowHint": "加入系统白名单、允许后台联网（需 root / shell 通道已开启）",
++  "pluginsChannelAllowDone": "已放行：已加入系统白名单并允许后台运行",
++  "pluginsChannelAllowFailed": "特权通道未就绪，未能放行；请先开启 root 或 shell 通道",
+   "pluginsTurnedOff": "已关闭",
+   "pluginsNotTurnedOff": "未关闭",
+   "pluginsStayOnline": "保持在线",
+@@ -10151,20 +10184,22 @@
    "pluginsNotificationsBlocked": "系统已关闭",
    "pluginsTurnedOn": "已开启",
    "pluginsNotifications": "通知",
@@ -22595,7 +22685,7 @@ index 0572969..180cccf 100644
    "pluginsReplyPreview": "附带回复的开头",
    "pluginsErrorOrStopped": "出错或被停下",
    "pluginsErrorOrStoppedDescription": "请求失败、引擎重启或被停止",
-@@ -10247,7 +10277,7 @@
+@@ -10247,7 +10282,7 @@
        }
      }
    },
@@ -22604,7 +22694,7 @@ index 0572969..180cccf 100644
    "pluginsSharePlugin": "分享插件",
    "pluginsPluginCount": "{count} 个插件",
    "@pluginsPluginCount": {
-@@ -10299,7 +10329,7 @@
+@@ -10299,7 +10334,7 @@
    "pluginsShareDamaged": "这个分享码不完整或已损坏",
    "pluginsShareFileReadFailed": "没能读取这个文件",
    "pluginsShareOpenFailed": "没能打开这个分享码",
@@ -22613,7 +22703,7 @@ index 0572969..180cccf 100644
    "pluginsShareSheetOpenFailed": "没能打开分享",
    "pluginsSavePermissionDenied": "没有存储权限，没能保存",
    "pluginsQrCode": "二维码",
-@@ -10311,7 +10341,7 @@
+@@ -10311,7 +10346,7 @@
    "pluginsGistPermissionNeeded": "需要 gist 权限",
    "pluginsGenerateGistLink": "用 Gist 生成链接",
    "pluginsShareQrCode": "分享码二维码",
@@ -22622,7 +22712,7 @@ index 0572969..180cccf 100644
    "@pluginsUpdateCurrentWarning": {
      "placeholders": {
        "to": {
-@@ -10319,7 +10349,7 @@
+@@ -10319,7 +10354,7 @@
        }
      }
    },
@@ -22631,7 +22721,7 @@ index 0572969..180cccf 100644
    "@pluginsUpdateVersionWarning": {
      "placeholders": {
        "from": {
-@@ -10369,7 +10399,7 @@
+@@ -10369,7 +10404,7 @@
        }
      }
    },
@@ -22640,7 +22730,7 @@ index 0572969..180cccf 100644
    "@pluginsRelayCommandInstruction": {
      "placeholders": {
        "host": {
-@@ -10377,10 +10407,10 @@
+@@ -10377,10 +10412,10 @@
        }
      }
    },
@@ -22655,7 +22745,7 @@ index 0572969..180cccf 100644
    "pluginsSelectedQrCount": "已选 {count} 项 · 可生成二维码",
    "@pluginsSelectedQrCount": {
      "placeholders": {
-@@ -10574,7 +10604,7 @@
+@@ -10574,7 +10609,7 @@
        }
      }
    },
@@ -22664,7 +22754,7 @@ index 0572969..180cccf 100644
    "@plugslotsIssueNeedsApp": {
      "placeholders": {
        "version": {
-@@ -11077,7 +11107,7 @@
+@@ -11077,7 +11112,7 @@
    "remoteErrConnectionReplaced": "远程连接已被替换",
    "remoteErrHostRejected": "主机拒绝了连接",
    "remoteErrHostNotOwned": "主机不在你的 DSH Remote 账号下",
@@ -22673,7 +22763,7 @@ index 0572969..180cccf 100644
    "remoteErrVersionIncompatible": "主机上的 DSH 或远程插件需要更新",
    "remoteErrSignInTimeout": "登录超时",
    "remoteSignInCancelled": "已取消登录",
-@@ -12101,29 +12131,29 @@
+@@ -12101,29 +12136,29 @@
    "remoteCompactHistoryHint": "精简历史消息里的工具详情，实时回复和审批不受影响。\n\n切换主机或重启 App 后生效；旧版主机仍传完整历史。",
    "searchKwRemoteCompactHistory": "精简 简洁 历史 工具 传输 流量 远程 compact slim lite",
    "remotePairEntry": "扫码配对电脑",
@@ -22713,7 +22803,7 @@ index 0572969..180cccf 100644
    "remotePairNotThis": "不是这台，重新扫",
    "remotePairClaiming": "正在生成验证码…",
    "remotePairCodeTitle": "在电脑上输入这 8 位验证码",
-@@ -12135,8 +12165,8 @@
+@@ -12135,8 +12170,8 @@
        }
      }
    },
@@ -22724,7 +22814,7 @@ index 0572969..180cccf 100644
    "remotePairWaiting": "等电脑确认 · 剩余 {countdown}",
    "@remotePairWaiting": {
      "placeholders": {
-@@ -12156,7 +12186,7 @@
+@@ -12156,7 +12191,7 @@
      }
    },
    "remotePairFailedTitle": "没能配对",
@@ -22733,7 +22823,7 @@ index 0572969..180cccf 100644
    "@remotePairOtherServerBody": {
      "placeholders": {
        "server": {
-@@ -12166,15 +12196,15 @@
+@@ -12166,15 +12201,15 @@
    },
    "remotePairSwitchServer": "切换服务器并继续",
    "remotePairScanAgain": "重新扫码",
@@ -22755,7 +22845,7 @@ index 0572969..180cccf 100644
    "remotePairErrNetwork": "连不上 Remote 服务器，检查网络后重试",
    "remotePairErrFailed": "配对没有完成，请重新扫码",
    "remotePairSwitchFailedTitle": "已和 {name} 配对",
-@@ -12185,9 +12215,9 @@
+@@ -12185,9 +12220,9 @@
        }
      }
    },
@@ -22767,7 +22857,7 @@ index 0572969..180cccf 100644
    "stateWorkspaceFilesHint": "已上传到当前工作区的文件：",
    "stateRemoteUploadNameInvalid": "文件名不受主机支持，请去掉特殊字符或缩短后再试",
    "stateRemoteUploadWorkspaceUnavailable": "当前对话没有可写的工作目录",
-@@ -12218,12 +12248,12 @@
+@@ -12218,12 +12253,12 @@
    "riskAllowForChatBody": "这个对话之后的命令和改动都直接放行，可在输入框上方随时关闭。",
    "riskAllowForChatAction": "全部允许",
    "riskPetOverlayTitle": "显示在其他应用上层？",
@@ -22782,7 +22872,7 @@ index 0572969..180cccf 100644
    "@askAiAboutApp": {
      "placeholders": {
        "question": {
-@@ -12231,7 +12261,7 @@
+@@ -12231,7 +12266,7 @@
        }
      }
    },
@@ -22791,7 +22881,7 @@ index 0572969..180cccf 100644
    "@askAiWithGuide": {
      "placeholders": {
        "question": {
-@@ -12239,8 +12269,8 @@
+@@ -12239,8 +12274,8 @@
        }
      }
    },
@@ -22802,7 +22892,7 @@ index 0572969..180cccf 100644
    "askAiQuestionPhoneControl": "手机操控是怎么工作的？有什么风险？",
    "askAiQuestionPhoneAlways": "手机操控选「始终免确认」会怎样？和「每次都询问」比风险在哪？",
    "askAiQuestionAppRules": "手机操控的应用名单有什么用？放开银行、支付类 App 有什么风险？",
-@@ -13128,7 +13158,7 @@
+@@ -13128,7 +13163,7 @@
    "shellJsonStringNewline": "字符串里不能直接换行",
    "shellJsonControlCharacter": "字符串里有控制字符",
    "shellJsonBadNumber": "数字格式不对",
@@ -22811,7 +22901,7 @@ index 0572969..180cccf 100644
    "@shellSkillInstallPrompt": {
      "placeholders": {
        "skill": {
-@@ -13746,9 +13776,8 @@
+@@ -13746,9 +13781,8 @@
    "speechCallVisualMono": "细线",
    "speechCallVisualGlass": "光球",
    "speechInsecure": "服务地址非 HTTPS，为防泄露不会发送 Key。",
@@ -22822,7 +22912,7 @@ index 0572969..180cccf 100644
      "placeholders": {
        "hours": {
          "type": "int"
-@@ -13780,17 +13809,17 @@
+@@ -13780,17 +13814,17 @@
    "starPromptStar": "去 GitHub 点 Star",
    "starPromptDone": "已经点过啦",
    "starPromptLater": "下次再说",
@@ -22846,7 +22936,7 @@ index 0572969..180cccf 100644
    "phoneStartupFailureStopping": "启动失败，正在停止",
    "phoneStartupFailureStoppingDetail": "启动失败，正在停止。{reason}",
    "@phoneStartupFailureStoppingDetail": {
-@@ -13802,7 +13831,7 @@
+@@ -13802,7 +13836,7 @@
    },
    "phoneStartupTokenTimeout": "启动超时（180 秒未收到启动标记），请查看日志。",
    "phoneStartupPortNotReady": "已收到启动标记，但本机端口未就绪，请查看日志。",
@@ -22855,7 +22945,7 @@ index 0572969..180cccf 100644
    "stateStoragePermission": "没有存储权限，存不进「下载」",
    "stateDiagnosticsStorageFull": "存储空间不足，没能生成诊断包",
    "stateDiagnosticsExportFailed": "没能导出诊断包",
-@@ -15339,7 +15368,7 @@
+@@ -15339,7 +15373,7 @@
        }
      }
    },
@@ -22864,7 +22954,7 @@ index 0572969..180cccf 100644
    "tavernStorybookContents": "目录",
    "tavernStorybookChapter": "第 {n} 章",
    "@tavernStorybookChapter": {
-@@ -17150,8 +17179,8 @@
+@@ -17150,8 +17184,8 @@
        }
      }
    },
@@ -22875,7 +22965,7 @@ index 0572969..180cccf 100644
    "updateAutoCheckDaily": "每天检查一次",
    "updateTileDownloading": "下载中",
    "updateTileDownloadingPercent": "下载中 {percent}%",
-@@ -17205,13 +17234,13 @@
+@@ -17205,13 +17239,13 @@
      }
    },
    "updateSettingsOpenFailed": "没能打开系统设置",
@@ -22891,7 +22981,7 @@ index 0572969..180cccf 100644
    "updateWrongPackage": "不是 DSH 的安装包",
    "updateWrongPackageMessage": "下载到的文件不对，已删除，请稍后重试。",
    "updateDowngradeBlocked": "不能降级安装",
-@@ -17221,7 +17250,7 @@
+@@ -17221,7 +17255,7 @@
    "updatePackageCorrupt": "安装包已损坏",
    "updatePackageCorruptMessage": "已删除，请重新下载。",
    "updateInstallBlocked": "安装被拦截了",
@@ -22900,7 +22990,7 @@ index 0572969..180cccf 100644
    "updateInstallIncomplete": "安装没有完成",
    "updateInstallIncompleteMessage": "可以重试，或去发布页手动下载。",
    "updateBrowserOpenFailed": "没能打开浏览器，请手动访问 {host}{path}",
-@@ -17254,7 +17283,7 @@
+@@ -17254,7 +17288,7 @@
    "updateNewVersionFound": "发现新版本",
    "updateReleaseNotes": "更新内容",
    "updateNoReleaseNotes": "这个版本没有写更新说明。",
@@ -22909,7 +22999,7 @@ index 0572969..180cccf 100644
    "updateNoCompatiblePackage": "没有适合本机的安装包",
    "updateDownloading": "正在下载",
    "updateDownloadSource": "经由 {source}",
-@@ -17272,7 +17301,7 @@
+@@ -17272,7 +17306,7 @@
    "updateConfirmInstallNote": "在系统弹窗里确认安装",
    "updatePackageDownloaded": "安装包已下载",
    "updateReadyToInstall": "校验通过，可以安装了。",
@@ -22918,7 +23008,7 @@ index 0572969..180cccf 100644
    "updateAllowInstallMessage": "在系统设置里打开「安装未知应用」，回来后自动继续。",
    "updateOpenReleasePage": "打开发布页",
    "updateUpdateNow": "立即更新",
-@@ -17281,8 +17310,8 @@
+@@ -17281,8 +17315,8 @@
    "updateSystemInstallerFailed": "没能打开系统安装器",
    "updateExportApk": "导出安装包",
    "updateExportApkTitle": "导出安装包？",
@@ -22929,7 +23019,7 @@ index 0572969..180cccf 100644
    "@updateExportApkDone": {
      "placeholders": {
        "path": {
-@@ -17315,15 +17344,15 @@
+@@ -17315,15 +17349,15 @@
      }
    },
    "usageStatsTitle": "发送匿名使用统计",
@@ -22951,7 +23041,7 @@ index 0572969..180cccf 100644
    "viewArtifactSaved": "已存到 {value}",
    "@viewArtifactSaved": {
      "placeholders": {
-@@ -17373,7 +17402,7 @@
+@@ -17373,7 +17407,7 @@
    "viewArtifactConverting": "正在转换为 PDF 预览…",
    "viewArtifactImageFailed": "无法显示这张图片",
    "viewArtifactPhoneOpen": "用手机上的应用打开",
@@ -22960,7 +23050,7 @@ index 0572969..180cccf 100644
    "viewArtifactPages": "共 {count} 页",
    "@viewArtifactPages": {
      "placeholders": {
-@@ -17419,7 +17448,7 @@
+@@ -17419,7 +17453,7 @@
    "viewBalanceChecking": "正在查询余额…",
    "viewBalanceCheckFailed": "暂时无法查询余额",
    "viewBalanceNoAlert": "不提醒",
@@ -22969,7 +23059,7 @@ index 0572969..180cccf 100644
    "viewBalanceTurnOff": "不再提醒",
    "viewBalanceBelow": "低于 {value}",
    "@viewBalanceBelow": {
-@@ -18010,14 +18039,14 @@
+@@ -18010,14 +18044,14 @@
    "viewTipSteer": "生成中长按发送键，可以插话、排队或打断",
    "viewTipMidRun": "AI 干活时也能发消息，它下一步就会看到",
    "viewTipSlash": "输入 / 唤出指令：压缩上下文、切换模型等",
@@ -22986,7 +23076,7 @@ index 0572969..180cccf 100644
    "viewTipSettingsSearch": "长按侧栏的设置键，可以直接搜索设置项",
    "viewTipQuickPanel": "在对话页向左滑，打开快捷入口",
    "viewTipFolderNewChat": "长按侧栏的文件夹，可以直接在里面开新对话",
-@@ -18030,7 +18059,7 @@
+@@ -18030,7 +18064,7 @@
    "viewTipImageZoom": "看图时双击放大、双指缩放，长按可以保存",
    "viewTipQueuedRecall": "排队中的消息可以撤回到输入框再改",
    "viewTipKeyboard": "接了键盘：Ctrl+Enter 发送，连按两次 Esc 停止",
@@ -22995,7 +23085,7 @@ index 0572969..180cccf 100644
    "viewTipShareSelect": "分享对话时长按再滑动，可以一次选中多条消息",
    "viewTipChartDrag": "回复里的图表可以左右拖动，看每个点的数值",
    "viewTipCopyPath": "改动卡里长按某个文件，可以复制它的路径",
-@@ -18183,7 +18212,7 @@
+@@ -18183,7 +18217,7 @@
    "viewModelEnterKey": "填写 API Key",
    "viewModelAddProvider": "添加其他渠道",
    "viewModelNone": "暂无可用模型",
@@ -23004,7 +23094,7 @@ index 0572969..180cccf 100644
    "viewModelManageProviders": "管理渠道",
    "viewContinuePrompt": "接着附件里这段对话聊：",
    "viewContinueRange": "第 {first}–{second} 轮，共 {third} 轮",
-@@ -18200,7 +18229,7 @@
+@@ -18200,7 +18234,7 @@
        }
      }
    },
@@ -23013,7 +23103,7 @@ index 0572969..180cccf 100644
    "@viewContinueHeader": {
      "placeholders": {
        "value": {
-@@ -18237,7 +18266,7 @@
+@@ -18237,7 +18271,7 @@
    "viewShareNoPermission": "没有存储权限，没能保存",
    "viewShareOpenFailed": "没能打开分享",
    "viewShareLinkFailed": "没能生成链接，稍后再试",
@@ -23022,7 +23112,7 @@ index 0572969..180cccf 100644
    "@viewShareLinkText": {
      "placeholders": {
        "first": {
-@@ -18265,7 +18294,7 @@
+@@ -18265,7 +18299,7 @@
        }
      }
    },
@@ -23031,7 +23121,7 @@ index 0572969..180cccf 100644
    "viewShareWebHint": "任何浏览器都能打开，不用联网",
    "viewShareMarkdownHint": "纯文本，随处可读",
    "viewShareLinkHint": "端到端加密，服务器看不到内容",
-@@ -19093,7 +19122,7 @@
+@@ -19093,7 +19127,7 @@
    "workshopAbout": "简介",
    "workshopNoDescription": "作者没有写简介。",
    "workshopSource": "来源",
@@ -24645,7 +24735,7 @@ index 93125a9..e4ff8bf 100644
    "phoneUnlockDisclaimer5": "不建议在存有支付或银行信息的设备上开启。",
    "phoneUnlockHold": "我了解风险，开启",
 diff --git a/app/lib/l10n/parts/plugins_en.arb b/app/lib/l10n/parts/plugins_en.arb
-index f0696be..3eaa9f4 100644
+index f0696be..9bb8ada 100644
 --- a/app/lib/l10n/parts/plugins_en.arb
 +++ b/app/lib/l10n/parts/plugins_en.arb
 @@ -62,10 +62,10 @@
@@ -24701,7 +24791,19 @@ index f0696be..3eaa9f4 100644
    "pluginsThisHost": "This host",
    "pluginsUninstall": "Uninstall",
    "pluginsUninstalledNamed": "Uninstalled “{title}”",
-@@ -248,20 +248,22 @@
+@@ -219,6 +219,11 @@
+   "pluginsBackgroundDescription": "Let chats finish in the background",
+   "pluginsSystem": "System",
+   "pluginsSystemBatteryOptimization": "System battery optimization",
++  "pluginsBatteryOptimizationHint": "Tap to turn it off, then choose “Allow” in the system dialog",
++  "pluginsChannelAllow": "Allow with the privileged channel",
++  "pluginsChannelAllowHint": "Adds the app to the system whitelist and allows background networking (needs the root / shell channel)",
++  "pluginsChannelAllowDone": "Allowed: on the system whitelist and allowed to run in the background",
++  "pluginsChannelAllowFailed": "The privileged channel is not ready; enable the root or shell channel first",
+   "pluginsTurnedOff": "Off",
+   "pluginsNotTurnedOff": "On",
+   "pluginsStayOnline": "Stay online",
+@@ -248,20 +253,22 @@
    "pluginsNotificationsBlocked": "Blocked by system",
    "pluginsTurnedOn": "On",
    "pluginsNotifications": "Notifications",
@@ -24729,7 +24831,7 @@ index f0696be..3eaa9f4 100644
    "pluginsReplyPreview": "Include the start of the reply",
    "pluginsErrorOrStopped": "Error or stopped",
    "pluginsErrorOrStoppedDescription": "Request failed, engine restarted, or stopped",
-@@ -309,7 +311,7 @@
+@@ -309,7 +316,7 @@
    "pluginsEngineRestartToApply": "Restart the engine to apply",
    "pluginsRemoteRestartToApply": "Restart DSH on {host} to apply",
    "pluginsImportedCount": "{count, plural, =1{Imported 1 item} other{Imported {count} items}}",
@@ -24738,7 +24840,7 @@ index f0696be..3eaa9f4 100644
    "pluginsSharePlugin": "Share plugin",
    "pluginsPluginCount": "{count, plural, =1{1 plugin} other{{count} plugins}}",
    "pluginsSettingsCount": "{count, plural, =1{1 setting} other{{count} settings}}",
-@@ -326,7 +328,7 @@
+@@ -326,7 +333,7 @@
    "pluginsShareDamaged": "This share code is incomplete or damaged",
    "pluginsShareFileReadFailed": "Couldn’t read this file",
    "pluginsShareOpenFailed": "Couldn’t open this share code",
@@ -24747,7 +24849,7 @@ index f0696be..3eaa9f4 100644
    "pluginsShareSheetOpenFailed": "Couldn’t open sharing",
    "pluginsSavePermissionDenied": "Couldn’t save without storage permission",
    "pluginsQrCode": "QR code",
-@@ -338,8 +340,8 @@
+@@ -338,8 +345,8 @@
    "pluginsGistPermissionNeeded": "Gist permission required",
    "pluginsGenerateGistLink": "Create Gist link",
    "pluginsShareQrCode": "Share code QR code",
@@ -24758,7 +24860,7 @@ index f0696be..3eaa9f4 100644
    "pluginsUninstalledRestartLocal": "Uninstalled “{title}”. Restart the engine to finish removing it.",
    "pluginsUninstalledRestartRemote": "Uninstalled “{title}”. Restart DSH on {host} to finish removing it.",
    "pluginsEnableFailed": "Couldn’t enable",
-@@ -348,11 +350,11 @@
+@@ -348,11 +355,11 @@
    "pluginsEnabledRestartRemote": "Enabled. Restart DSH on {host} to apply.",
    "pluginsDisabledRestartLocal": "Disabled. Restart the engine to apply.",
    "pluginsDisabledRestartRemote": "Disabled. Restart DSH on {host} to apply.",
@@ -24776,7 +24878,7 @@ index f0696be..3eaa9f4 100644
    "pluginsSelectedFileCount": "{count, plural, =1{1 item selected} other{{count} items selected}} · Share as a file",
    "pluginsListSeparator": ", ",
 diff --git a/app/lib/l10n/parts/plugins_zh.arb b/app/lib/l10n/parts/plugins_zh.arb
-index 659b5ed..37557f4 100644
+index 659b5ed..69e3c0b 100644
 --- a/app/lib/l10n/parts/plugins_zh.arb
 +++ b/app/lib/l10n/parts/plugins_zh.arb
 @@ -90,7 +90,7 @@
@@ -24846,7 +24948,19 @@ index 659b5ed..37557f4 100644
    "@pluginsUninstallExplanation": {
      "placeholders": {
        "host": {
-@@ -557,20 +557,22 @@
+@@ -507,6 +507,11 @@
+   "pluginsBackgroundDescription": "让对话在后台也能跑完",
+   "pluginsSystem": "系统",
+   "pluginsSystemBatteryOptimization": "系统电池优化",
++  "pluginsBatteryOptimizationHint": "点这里关闭：系统弹窗里点「允许」",
++  "pluginsChannelAllow": "通过特权通道一键放行",
++  "pluginsChannelAllowHint": "加入系统白名单、允许后台联网（需 root / shell 通道已开启）",
++  "pluginsChannelAllowDone": "已放行：已加入系统白名单并允许后台运行",
++  "pluginsChannelAllowFailed": "特权通道未就绪，未能放行；请先开启 root 或 shell 通道",
+   "pluginsTurnedOff": "已关闭",
+   "pluginsNotTurnedOff": "未关闭",
+   "pluginsStayOnline": "保持在线",
+@@ -557,20 +562,22 @@
    "pluginsNotificationsBlocked": "系统已关闭",
    "pluginsTurnedOn": "已开启",
    "pluginsNotifications": "通知",
@@ -24875,7 +24989,7 @@ index 659b5ed..37557f4 100644
    "pluginsReplyPreview": "附带回复的开头",
    "pluginsErrorOrStopped": "出错或被停下",
    "pluginsErrorOrStoppedDescription": "请求失败、引擎重启或被停止",
-@@ -653,7 +655,7 @@
+@@ -653,7 +660,7 @@
        }
      }
    },
@@ -24884,7 +24998,7 @@ index 659b5ed..37557f4 100644
    "pluginsSharePlugin": "分享插件",
    "pluginsPluginCount": "{count} 个插件",
    "@pluginsPluginCount": {
-@@ -705,7 +707,7 @@
+@@ -705,7 +712,7 @@
    "pluginsShareDamaged": "这个分享码不完整或已损坏",
    "pluginsShareFileReadFailed": "没能读取这个文件",
    "pluginsShareOpenFailed": "没能打开这个分享码",
@@ -24893,7 +25007,7 @@ index 659b5ed..37557f4 100644
    "pluginsShareSheetOpenFailed": "没能打开分享",
    "pluginsSavePermissionDenied": "没有存储权限，没能保存",
    "pluginsQrCode": "二维码",
-@@ -717,7 +719,7 @@
+@@ -717,7 +724,7 @@
    "pluginsGistPermissionNeeded": "需要 gist 权限",
    "pluginsGenerateGistLink": "用 Gist 生成链接",
    "pluginsShareQrCode": "分享码二维码",
@@ -24902,7 +25016,7 @@ index 659b5ed..37557f4 100644
    "@pluginsUpdateCurrentWarning": {
      "placeholders": {
        "to": {
-@@ -725,7 +727,7 @@
+@@ -725,7 +732,7 @@
        }
      }
    },
@@ -24911,7 +25025,7 @@ index 659b5ed..37557f4 100644
    "@pluginsUpdateVersionWarning": {
      "placeholders": {
        "from": {
-@@ -775,7 +777,7 @@
+@@ -775,7 +782,7 @@
        }
      }
    },
@@ -24920,7 +25034,7 @@ index 659b5ed..37557f4 100644
    "@pluginsRelayCommandInstruction": {
      "placeholders": {
        "host": {
-@@ -783,10 +785,10 @@
+@@ -783,10 +790,10 @@
        }
      }
    },
@@ -26370,7 +26484,7 @@ index f1a3bcf..d9243cc 100644
 +  return const <String, bool>{};
 +}
 diff --git a/app/lib/runtime/runtime_bridge.dart b/app/lib/runtime/runtime_bridge.dart
-index 8aa7174..ab52309 100644
+index 8aa7174..ad40bca 100644
 --- a/app/lib/runtime/runtime_bridge.dart
 +++ b/app/lib/runtime/runtime_bridge.dart
 @@ -201,6 +201,7 @@ class RuntimeStatus {
@@ -26407,7 +26521,26 @@ index 8aa7174..ab52309 100644
      tawcEngineActive: map['tawcEngineActive'] == true,
      tawcRecoveryAvailable: map['tawcRecoveryAvailable'] == true,
      currentExecutionMode: map['currentExecutionMode'] as String?,
-@@ -861,6 +867,19 @@ class RuntimeBridge {
+@@ -799,6 +805,18 @@ class RuntimeBridge {
+     }
+   }
+ 
++  /// Adds the app to the device-idle whitelist and allows its background app ops through the
++  /// privileged channel (root / shell); false when the channel is not ready.
++  Future<bool> keepAliveExempt() async {
++    try {
++      return await _methods.invokeMethod<bool>('keepAliveExempt') ?? false;
++    } on MissingPluginException {
++      return false;
++    } on PlatformException {
++      return false;
++    }
++  }
++
+   /// The phone maker (`vivo`, `xiaomi`, `huawei`, `honor`, `oppo`, `samsung`, null for the
+   /// rest) and the app's name as the system settings list it; null without the native side.
+   Future<BackgroundSettingsInfo?> backgroundSettings() async {
+@@ -861,6 +879,19 @@ class RuntimeBridge {
    Future<void> resetAndReinstall({ResetKeep keep = const ResetKeep()}) =>
        _methods.invokeMethod<void>('reset', {'keep': keep.wire, 'reinstall': true});
  
@@ -26703,10 +26836,28 @@ index 68cf754..4003acc 100644
      unawaited(prefs?.setInt(_attemptKey, now.millisecondsSinceEpoch));
      switch (result) {
 diff --git a/app/lib/ui/chat/chat_list.dart b/app/lib/ui/chat/chat_list.dart
-index a4f74cc..304107f 100644
+index a4f74cc..5fa8e8d 100644
 --- a/app/lib/ui/chat/chat_list.dart
 +++ b/app/lib/ui/chat/chat_list.dart
-@@ -714,12 +714,17 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
+@@ -194,11 +194,16 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
+   /// EditableText's reveal request includes its caret padding. The centered
+   /// viewport's getOffsetToReveal omits the anchor, so use the actual rectangle
+   /// in this viewport instead. Other reveal requests keep Flutter's behavior.
++  ///
++  /// Every text editor counts: the inline question editor's caret, and the
++  /// read-only SelectableText a long-press selects in (a command well, tool
++  /// output, a notice). Without it, selecting text in a bash command made the
++  /// centered list jump, since that reveal request was misread as off-screen.
+   bool _revealInlineEditor(RenderObject target, Rect? rect, Duration duration, Curve curve) {
+     final focus = FocusManager.instance.primaryFocus?.context;
+     if (focus == null || !focus.mounted || focus.findAncestorStateOfType<_ChatListState>() != this) return false;
+     final editor = focus.findAncestorStateOfType<EditableTextState>();
+-    if (editor == null || editor.widget.readOnly) return false;
++    if (editor == null) return false;
+     RenderObject? ancestor = editor.renderEditable;
+     while (ancestor != null && ancestor != target) {
+       ancestor = ancestor.parent;
+@@ -714,12 +719,17 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
    // ---------------------------------------------------------------------------
    // 行与分界
  
@@ -26724,7 +26875,7 @@ index a4f74cc..304107f 100644
      final previous = _builtState;
      if (s.loading || !foldTurns) {
        _settling.clear();
-@@ -733,6 +738,12 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
+@@ -733,6 +743,12 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
          if (!turn.running && runningTurns.contains(turn.startSeq) && (turn.endReason?.isCompleted ?? false)) {
            _settling.add('tp${turn.startSeq}');
          }
@@ -26737,7 +26888,7 @@ index a4f74cc..304107f 100644
        }
      }
      final changed = !identical(s, previous);
-@@ -741,6 +752,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
+@@ -741,6 +757,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
      final inputs = (
        foldTurns,
        compactTools,
@@ -26745,7 +26896,7 @@ index a4f74cc..304107f 100644
        artifacts,
        s.items,
        s.approvals,
-@@ -1194,7 +1206,10 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
+@@ -1194,7 +1211,10 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
      _hers = ref.watch(companionSessionFilterProvider)(host, widget.sessionId);
      _deriveRows(
        s,
@@ -26757,7 +26908,7 @@ index a4f74cc..304107f 100644
        artifacts: ref.watch(sessionArtifactsProvider(widget.sessionId)),
        compactTools: _hers,
      );
-@@ -1574,6 +1589,8 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
+@@ -1574,6 +1594,8 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
      final message = AssistantMessage(
        item: item,
        showActions: showActions,
@@ -26766,7 +26917,26 @@ index a4f74cc..304107f 100644
        onBranch: branchable ? () => _branch(item) : null,
        branching: _forkingId == item.id,
        onRegenerate: prompt == null ? null : () => _regenerate(item, prompt),
-@@ -1853,6 +1870,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
+@@ -1829,13 +1851,16 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
+       }
+     }
+     final body = _rowContent(row);
+-    if (turn == null) return body;
++    if (turn == null) return _InlineEditorReveal(onShow: _revealInlineEditor, child: body);
+     // A row must not start the global sessions watcher just to supply an image base.
+     final knownSessions = ref.exists(sessionsProvider) ? ref.read(sessionsProvider).value : null;
+     final cwd =
+         ref.read(chatProvider(widget.sessionId).notifier).header?.cwd ??
+         knownSessions?.where((session) => session.sessionId == widget.sessionId).firstOrNull?.cwd;
+-    return MarkdownImageScope(sessionId: widget.sessionId, baseDir: cwd, turn: turn, child: body);
++    return _InlineEditorReveal(
++      onShow: _revealInlineEditor,
++      child: MarkdownImageScope(sessionId: widget.sessionId, baseDir: cwd, turn: turn, child: body),
++    );
+   }
+ 
+   void _restoreVersionBinding(HostRef host) {
+@@ -1853,6 +1878,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
    Widget _userBubble(String key, UserChatItem item) {
      final bubble = UserBubble(
        text: withoutAppNotes(item.text),
@@ -26774,7 +26944,7 @@ index a4f74cc..304107f 100644
        attachments: item.images.isEmpty && item.files.isEmpty
            ? null
            : SentAttachments.echoed(sessionId: widget.sessionId, images: item.images, files: item.files),
-@@ -1906,6 +1924,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
+@@ -1906,6 +1932,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
        final TurnProcessRow row => TurnProcess(
          row: row,
          settle: _settling.remove(row.key),
@@ -26782,6 +26952,18 @@ index a4f74cc..304107f 100644
          buildRow: _rowWidget,
          gapBefore: (r, prev) => _gapBefore(r, prev, _builtShapes),
        ),
+@@ -1914,10 +1941,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
+       ArtifactCardRow(:final group) => ArtifactCard(sessionId: widget.sessionId, group: group),
+       CommandNoticeRow(:final notice) => CommandRow(notice: notice),
+       ApprovalRow(:final request) => ApprovalCard(request: request, onRespond: _respond, onAllowAll: _allowAll),
+-      QuestionRow(:final request) => _InlineEditorReveal(
+-        onShow: _revealInlineEditor,
+-        child: QuestionCard(request: request, onAnswer: _answer, onReject: _rejectQuestion),
+-      ),
++      QuestionRow(:final request) => QuestionCard(request: request, onAnswer: _answer, onReject: _rejectQuestion),
+     };
+   }
+ }
 diff --git a/app/lib/ui/chat/chat_rows.dart b/app/lib/ui/chat/chat_rows.dart
 index 88d36ea..a52af80 100644
 --- a/app/lib/ui/chat/chat_rows.dart
@@ -30903,6 +31085,64 @@ index 46529e6..588f1cd 100644
 +    ],
 +  );
 +}
+diff --git a/app/lib/ui/settings/background_guide_page.dart b/app/lib/ui/settings/background_guide_page.dart
+index b03fde6..bb0393a 100644
+--- a/app/lib/ui/settings/background_guide_page.dart
++++ b/app/lib/ui/settings/background_guide_page.dart
+@@ -157,6 +157,9 @@ class _KeepRunningGuideState extends _ProtectionPageState<_KeepRunningGuide> {
+     final app = settings?.label ?? AppInfo.name;
+     final vendor = settings?.vendor;
+     final mine = _switches[vendor];
++    final mineSteps = vendor == null
++        ? const <String>[]
++        : [for (final (keys, _, steps) in _vendors) if (keys.contains(vendor)) ...steps];
+     String named(String text) => text.replaceAll('{app}', app);
+     return AppPage.list(
+       title: l10n.pluginsBackgroundTitle,
+@@ -172,6 +175,7 @@ class _KeepRunningGuideState extends _ProtectionPageState<_KeepRunningGuide> {
+                 chevron: true,
+                 onTap: () => unawaited(ref.read(runtimeBridgeProvider).openBackgroundSettings()),
+               ),
++              for (final (i, step) in mineSteps.indexed) _Step(index: i + 1, text: named(step)),
+             ],
+           ),
+         if (exempt != null)
+@@ -179,11 +183,14 @@ class _KeepRunningGuideState extends _ProtectionPageState<_KeepRunningGuide> {
+             title: l10n.pluginsSystem,
+             children: [
+               SettingsTile(
++                key: const ValueKey('background-battery-optimization'),
+                 title: l10n.pluginsSystemBatteryOptimization,
++                subtitle: exempt ? l10n.pluginsTurnedOff : l10n.pluginsBatteryOptimizationHint,
+                 value: Text(
+                   exempt ? l10n.pluginsTurnedOff : l10n.pluginsNotTurnedOff,
+                   style: TextStyle(color: exempt ? null : DshColors.of(context).warning),
+                 ),
++                chevron: !exempt,
+                 onTap: exempt
+                     ? null
+                     : () async {
+@@ -191,6 +198,20 @@ class _KeepRunningGuideState extends _ProtectionPageState<_KeepRunningGuide> {
+                         if (mounted) ref.invalidate(batteryExemptProvider);
+                       },
+               ),
++              SettingsTile(
++                key: const ValueKey('background-channel-allow'),
++                title: l10n.pluginsChannelAllow,
++                subtitle: l10n.pluginsChannelAllowHint,
++                chevron: true,
++                onTap: () async {
++                  final ok = await ref.read(runtimeBridgeProvider).keepAliveExempt();
++                  if (!mounted) return;
++                  ref.invalidate(batteryExemptProvider);
++                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
++                    SnackBar(content: Text(ok ? l10n.pluginsChannelAllowDone : l10n.pluginsChannelAllowFailed)),
++                  );
++                },
++              ),
+             ],
+           ),
+         if (actual != null && actual.supported) _androidProtectionSection(actual, readFailed: protection.hasError),
 diff --git a/app/lib/ui/settings/backup_page.dart b/app/lib/ui/settings/backup_page.dart
 new file mode 100644
 index 0000000..0bb0b67
@@ -31448,6 +31688,27 @@ index 95d0261..e379d91 100644
        ),
      );
    }
+diff --git a/app/lib/ui/terminal/terminal_keyboard.dart b/app/lib/ui/terminal/terminal_keyboard.dart
+index cd9271a..782b6c1 100644
+--- a/app/lib/ui/terminal/terminal_keyboard.dart
++++ b/app/lib/ui/terminal/terminal_keyboard.dart
+@@ -151,9 +151,14 @@ class TerminalKeyboardState extends State<TerminalKeyboard> with TextInputClient
+       const TextInputConfiguration(
+         inputAction: TextInputAction.newline,
+         keyboardAppearance: Brightness.dark,
++        // 终端收命令,不是句子:普通 text 输入法(如 ColorOS 小布键盘)会按
++        // 「每句首字母大写」自动开 Shift 并弹候选条,打出来的命令成了 `ID`。
++        // visible-password 输入类型让输入法不做自动大写/联想;中文预输入仍
++        // 走 composing,输入法给的组合串照样由 [composing] 接住。
++        keyboardType: TextInputType.visiblePassword,
+         autocorrect: false,
+-        // Disabling suggestions sets Android's visible-password input type.
+-        enableSuggestions: true,
++        enableSuggestions: false,
++        textCapitalization: TextCapitalization.none,
+         enableIMEPersonalizedLearning: false,
+         smartDashesType: SmartDashesType.disabled,
+         smartQuotesType: SmartQuotesType.disabled,
 diff --git a/app/lib/ui/web/dsh_web_launcher.dart b/app/lib/ui/web/dsh_web_launcher.dart
 index bcdee2e..1ddc27c 100644
 --- a/app/lib/ui/web/dsh_web_launcher.dart
@@ -32145,6 +32406,33 @@ index e729aeb..aaf7099 100644
      });
    });
  
+diff --git a/app/test/terminal/terminal_input_configuration_test.dart b/app/test/terminal/terminal_input_configuration_test.dart
+index dcb185b..5194c24 100644
+--- a/app/test/terminal/terminal_input_configuration_test.dart
++++ b/app/test/terminal/terminal_input_configuration_test.dart
+@@ -13,17 +13,17 @@ import 'support.dart';
+ void main() {
+   setUp(() => SharedPreferences.setMockInitialValues({}));
+ 
+-  testWidgets('terminal commands request plain text without IME learning or autocorrect', (tester) async {
++  testWidgets('terminal commands request visible-password input: no sentence capitalization, suggestions or learning', (tester) async {
+     final backend = FakeTerminalBackend();
+     await pumpTerminalPage(tester, backend);
+     final attach = backend.attachOf(backend.created.single['id']! as String);
+     final configuration = tester.testTextInput.setClientArgs!;
+ 
+-    expect(configuration['inputType']['name'], 'TextInputType.text');
++    // Ordinary text with suggestions on let the IME auto-capitalize every
++    // command (ID instead of id); visible-password turns that off.
++    expect(configuration['inputType']['name'], 'TextInputType.visiblePassword');
+     expect(configuration['obscureText'], isFalse);
+-    // Flutter's Android bridge also sets VISIBLE_PASSWORD when suggestions
+-    // are disabled, even when the Dart input type is ordinary text.
+-    expect(configuration['enableSuggestions'], isTrue);
++    expect(configuration['enableSuggestions'], isFalse);
+     expect(configuration['autocorrect'], isFalse);
+     expect(configuration['enableIMEPersonalizedLearning'], isFalse);
+     expect(configuration['inputAction'], 'TextInputAction.newline');
 diff --git a/app/test/web/support/sidebar_bridge_test.mjs b/app/test/web/support/sidebar_bridge_test.mjs
 deleted file mode 100644
 index 3531373..0000000
