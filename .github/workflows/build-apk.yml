@@ -104,6 +104,16 @@ jobs:
             || { echo "stale patch: the plugin overlay containment fix is missing"; exit 1; }
           grep -q 'mask-image: none !important' app/assets/web/dsh_web_phone.css \
             || { echo "stale patch: the titleCluster mask fix is missing"; exit 1; }
+          grep -qF 'fun channelState' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt \
+            || { echo "stale patch: the privileged channel check for keepalive is missing"; exit 1; }
+          grep -qF 'keyboardType: TextInputType.visiblePassword' app/lib/ui/terminal/terminal_keyboard.dart \
+            || { echo "stale patch: the terminal IME fix is missing"; exit 1; }
+          grep -qF 'background-channel-allow' app/lib/ui/settings/background_guide_page.dart \
+            || { echo "stale patch: the background allow action is missing"; exit 1; }
+          grep -qF 'PowerUsageModelActivity' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/VendorSettings.kt \
+            || { echo "stale patch: the OPPO battery page is missing"; exit 1; }
+          grep -qF '_InlineEditorReveal(onShow: _revealInlineEditor, child: body)' app/lib/ui/chat/chat_list.dart \
+            || { echo "stale patch: the selection reveal guard is missing"; exit 1; }
           grep -qF 'nav[class*="_panelList"]' app/assets/web/dsh_web_handle.js \
             || { echo "stale patch: the sidebar handle row is missing"; exit 1; }
           grep -q 'dsh-app-handle' app/assets/web/dsh_web_handle.js \
