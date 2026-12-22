@@ -108,6 +108,12 @@ jobs:
             || { echo "stale patch: the privileged channel check for keepalive is missing"; exit 1; }
           grep -qF 'fun pruneProfileBundles' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/GuestSetup.kt \
             || { echo "stale patch: the stale profile bundle cleanup is missing"; exit 1; }
+          grep -qF 'fun restoreProfileBundles' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/GuestSetup.kt \
+            || { echo "stale patch: the last-good bundle restore is missing"; exit 1; }
+          grep -qF 'opt/dsh/node_modules' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/GuestSetup.kt \
+            || { echo "stale patch: the dsh installation root for bundle resolution is missing"; exit 1; }
+          grep -qF 'failure.exitCode != 0' app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/SafeMode.kt \
+            || { echo "stale patch: tawcroot must not be blamed for a code-0 exit"; exit 1; }
           grep -qF 'inputType: TextInputType.visiblePassword' app/lib/ui/terminal/terminal_keyboard.dart \
             || { echo "stale patch: the terminal IME fix is missing"; exit 1; }
           grep -qF 'background-channel-allow' app/lib/ui/settings/background_guide_page.dart \
