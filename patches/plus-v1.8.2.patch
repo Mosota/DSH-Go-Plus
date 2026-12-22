@@ -31486,18 +31486,6 @@ index 228e519..1961682 100644
              SettingsSwitchTile(
                spot: Spots.notifyFailed,
                subtitle: l10n.pluginsErrorOrStoppedDescription,
-diff --git a/app/lib/ui/settings/performance_page.dart b/app/lib/ui/settings/performance_page.dart
-index 50e16a9..499c10c 100644
---- a/app/lib/ui/settings/performance_page.dart
-+++ b/app/lib/ui/settings/performance_page.dart
-@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
- import '../../l10n/l10n.dart';
- import '../../performance/performance_state.dart';
- import '../../state/android_features.dart';
-+import '../../state/settings_state.dart';
- import '../common/expand_reveal.dart';
- import '../common/row_marks.dart';
- import '../shell/page_frame.dart';
 diff --git a/app/lib/ui/settings/settings_screen.dart b/app/lib/ui/settings/settings_screen.dart
 index de7b7e6..4124208 100644
 --- a/app/lib/ui/settings/settings_screen.dart
@@ -31691,7 +31679,7 @@ index 95d0261..e379d91 100644
      );
    }
 diff --git a/app/lib/ui/terminal/terminal_keyboard.dart b/app/lib/ui/terminal/terminal_keyboard.dart
-index cd9271a..782b6c1 100644
+index cd9271a..91b539f 100644
 --- a/app/lib/ui/terminal/terminal_keyboard.dart
 +++ b/app/lib/ui/terminal/terminal_keyboard.dart
 @@ -151,9 +151,14 @@ class TerminalKeyboardState extends State<TerminalKeyboard> with TextInputClient
@@ -31702,7 +31690,7 @@ index cd9271a..782b6c1 100644
 +        // 「每句首字母大写」自动开 Shift 并弹候选条,打出来的命令成了 `ID`。
 +        // visible-password 输入类型让输入法不做自动大写/联想;中文预输入仍
 +        // 走 composing,输入法给的组合串照样由 [composing] 接住。
-+        keyboardType: TextInputType.visiblePassword,
++        inputType: TextInputType.visiblePassword,
          autocorrect: false,
 -        // Disabling suggestions sets Android's visible-password input type.
 -        enableSuggestions: true,
@@ -31725,18 +31713,19 @@ index bcdee2e..1ddc27c 100644
        );
      case RelayDshWeb(:final carrier, :final session):
 diff --git a/app/lib/ui/web/local_web_screen.dart b/app/lib/ui/web/local_web_screen.dart
-index 390551c..fa637b2 100644
+index 390551c..19ba83b 100644
 --- a/app/lib/ui/web/local_web_screen.dart
 +++ b/app/lib/ui/web/local_web_screen.dart
-@@ -9,6 +9,7 @@ import '../../runtime/runtime_state.dart';
+@@ -8,7 +8,7 @@ import '../../runtime/runtime_bridge.dart';
+ import '../../runtime/runtime_state.dart';
  import '../../runtime/local_footprint.dart';
  import '../../state/engine_control.dart';
- import '../../state/settings_state.dart';
+-import '../../state/settings_state.dart';
 +import '../../state/ui_mode_state.dart';
  import '../common/empty_view.dart';
  import '../common/progress_halo.dart';
  import '../engine/engine_screen.dart';
-@@ -27,7 +28,7 @@ Uri localWebUri(String baseUrl, String token) =>
+@@ -27,7 +27,7 @@ Uri localWebUri(String baseUrl, String token) =>
  /// The official DSH Web UI served by the local engine: the fallback for anything
  /// the native UI doesn't do yet (plugins, advanced settings…).
  class LocalWebScreen extends ConsumerWidget {
@@ -31745,7 +31734,7 @@ index 390551c..fa637b2 100644
  
    /// Page to land on (a session, a panel, a settings section…).
    final DshWebTarget? target;
-@@ -36,14 +37,15 @@ class LocalWebScreen extends ConsumerWidget {
+@@ -36,14 +36,15 @@ class LocalWebScreen extends ConsumerWidget {
    /// seat (and a place in the engine page's bar while the engine is down).
    final Widget Function(double size)? handle;
  
@@ -31763,7 +31752,7 @@ index 390551c..fa637b2 100644
      if (status.isRunning) {
        return WebViewPage(
          // A restart issues a new token, and the layout switch applies on
-@@ -60,6 +62,11 @@ class LocalWebScreen extends ConsumerWidget {
+@@ -60,6 +61,11 @@ class LocalWebScreen extends ConsumerWidget {
          root: handle != null,
          link: link,
          onSession: onSession,
@@ -31808,10 +31797,10 @@ index ebc91ee..cb526cc 100644
        // A new Noise session (a reconnect): a new page and lease.
        RelayDshWeb(:final carrier, :final session) => RemoteWebPage(
 diff --git a/app/lib/ui/web/web_view_page.dart b/app/lib/ui/web/web_view_page.dart
-index 0373f3a..c6007f6 100644
+index 0373f3a..7421613 100644
 --- a/app/lib/ui/web/web_view_page.dart
 +++ b/app/lib/ui/web/web_view_page.dart
-@@ -4,12 +4,14 @@ import 'dart:math' as math;
+@@ -4,6 +4,7 @@ import 'dart:math' as math;
  
  import 'package:flutter/foundation.dart';
  import 'package:flutter/material.dart';
@@ -31819,14 +31808,7 @@ index 0373f3a..c6007f6 100644
  import 'package:flutter/services.dart';
  import 'package:shared_preferences/shared_preferences.dart';
  import 'package:url_launcher/url_launcher.dart';
- import 'package:webview_flutter/webview_flutter.dart';
- 
- import '../../l10n/l10n.dart';
-+import '../../state/settings_state.dart';
- import '../common/empty_view.dart';
- import '../common/expand_reveal.dart';
- import '../shell/page_frame.dart';
-@@ -30,7 +32,7 @@ import 'web_view_guard.dart';
+@@ -30,7 +31,7 @@ import 'web_view_guard.dart';
  /// as it scrolls up. The page's content stays inside the safe area: injected
  /// CSS for DSH Web and the top / bottom of other pages, the WebView's own
  /// bounds for their sides (fixed-position elements ignore body padding).
@@ -31835,7 +31817,7 @@ index 0373f3a..c6007f6 100644
    const WebViewPage({
      super.key,
      required this.url,
-@@ -48,6 +50,7 @@ class WebViewPage extends StatefulWidget {
+@@ -48,6 +49,7 @@ class WebViewPage extends StatefulWidget {
      this.root = false,
      this.link,
      this.onSession,
@@ -31843,7 +31825,7 @@ index 0373f3a..c6007f6 100644
    });
  
    final Uri url;
-@@ -75,16 +78,19 @@ class WebViewPage extends StatefulWidget {
+@@ -75,16 +77,19 @@ class WebViewPage extends StatefulWidget {
    final bool dshWeb;
  
    /// With [dshWeb]: adapt the layout. Off leaves DSH Web's own layout alone:
@@ -31867,7 +31849,7 @@ index 0373f3a..c6007f6 100644
    /// Takes the back button's seat (网页模式: the native handle), at the
    /// size of the button it replaces. A page without one seats the app's mark
    /// as its way back instead (the marker in DSH Web's leading seat).
-@@ -101,10 +107,13 @@ class WebViewPage extends StatefulWidget {
+@@ -101,10 +106,13 @@ class WebViewPage extends StatefulWidget {
    /// the client's stored selection; null for none).
    final ValueChanged<String?>? onSession;
  
@@ -31883,7 +31865,7 @@ index 0373f3a..c6007f6 100644
  }
  
  /// Frame width from which DSH Web keeps its own layout: the official client
-@@ -118,8 +127,8 @@ const dshWebDesktopWidth = 1024.0;
+@@ -118,8 +126,8 @@ const dshWebDesktopWidth = 1024.0;
  /// host's button (`drawer = viewport < 768` in `dsh-client-ui-layout`; the
  /// seat is `.leadingSeat` at top 11 / left 12, with
  /// `--dsh-frame-leading-clearance` making room for it). The seat holds DSH
@@ -31894,7 +31876,7 @@ index 0373f3a..c6007f6 100644
  const dshWebDrawerWidth = 768.0;
  
  /// How the app's controls sit on the page.
-@@ -129,9 +138,9 @@ enum WebChrome {
+@@ -129,9 +137,9 @@ enum WebChrome {
    bar,
  
    /// DSH Web as shipped, phone widths: its own drawer layout keeps a leading
@@ -31907,7 +31889,7 @@ index 0373f3a..c6007f6 100644
    seat,
  
    /// Back and menu inside DSH Web's own header row, which makes room for
-@@ -173,21 +182,14 @@ abstract final class WebChromeMetrics {
+@@ -173,21 +181,14 @@ abstract final class WebChromeMetrics {
    static const officialButton = 28.0;
    static const gap = 8.0;
  
@@ -31935,7 +31917,7 @@ index 0373f3a..c6007f6 100644
  
    /// [WebChrome.side]: the band above the sidebar and the official icon
    /// rail's width (`computeColumns` collapsedWidth).
-@@ -398,26 +400,15 @@ class WebPageInsets {
+@@ -398,26 +399,15 @@ class WebPageInsets {
        WebChrome.side => 'desktop',
        WebChrome.bar || WebChrome.seat => '',
      };
@@ -31969,7 +31951,7 @@ index 0373f3a..c6007f6 100644
                ':root:root [data-sidebar-right-panel="fullscreen"] [data-dockkit-strip]'
                '{padding-left:${px(WebChromeMetrics.seatClearance)}!important}'
          : '';
-@@ -622,7 +613,7 @@ class WebKeyboard {
+@@ -622,7 +612,7 @@ class WebKeyboard {
    }
  }
  
@@ -31978,7 +31960,7 @@ index 0373f3a..c6007f6 100644
    late WebViewController _controller;
    late final AppLifecycleListener _lifecycle;
    late final WebViewGuard _guard = WebViewGuard(onGone: _onRendererGone);
-@@ -675,7 +666,6 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -675,7 +665,6 @@ class _WebViewPageState extends State<WebViewPage> {
      _progress = 0;
      _error = null;
      _appliedInsets = null;
@@ -31986,7 +31968,7 @@ index 0373f3a..c6007f6 100644
      unawaited(_setUp(controller));
    }
  
-@@ -705,10 +695,12 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -705,10 +694,12 @@ class _WebViewPageState extends State<WebViewPage> {
                _set(() => _loading = false);
                _appliedInsets = null;
                _applyInsets();
@@ -32001,7 +31983,7 @@ index 0373f3a..c6007f6 100644
                if (widget.dshWeb && widget.onSession != null) {
                  unawaited(_injectStateBridge());
                }
-@@ -738,9 +730,8 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -738,9 +729,8 @@ class _WebViewPageState extends State<WebViewPage> {
            controller.addJavaScriptChannel('DshAppCompose', onMessageReceived: (m) => widget.link?._composed(m.message)),
          if (widget.dshWeb && widget.onSession != null)
            controller.addJavaScriptChannel('DshAppState', onMessageReceived: _onState),
@@ -32013,7 +31995,7 @@ index 0373f3a..c6007f6 100644
        ].map((f) => f.catchError((_) {})),
      );
      if (!mounted || controller != _controller) return;
-@@ -797,10 +788,6 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -797,10 +787,6 @@ class _WebViewPageState extends State<WebViewPage> {
    /// Whether [WebViewPage.openTarget] was handed to the page already.
    bool _targetSent = false;
  
@@ -32024,7 +32006,7 @@ index 0373f3a..c6007f6 100644
    /// Runs on every load: a session hop reloads the page and the bridge
    /// picks the rest of the target up from there. A load that failed
    /// finished on the WebView's own error page: the target and the
-@@ -843,24 +830,34 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -843,24 +829,34 @@ class _WebViewPageState extends State<WebViewPage> {
      }
    }
  
@@ -32070,7 +32052,7 @@ index 0373f3a..c6007f6 100644
    }
  
    /// Session tracking (`assets/web/dsh_web_state.js`).
-@@ -962,11 +959,19 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -962,11 +958,19 @@ class _WebViewPageState extends State<WebViewPage> {
    /// (`"SF Mono", "JetBrains Mono", … Courier`) finds nothing on Android
    /// until `Courier`, which Android maps to a wide typewriter face.
    static Future<String> _phoneLayout() => _source('phone', () async {
@@ -32095,7 +32077,7 @@ index 0373f3a..c6007f6 100644
      final css = fontFace + await rootBundle.loadString('assets/web/dsh_web_phone.css', cache: false);
      final js = await rootBundle.loadString('assets/web/dsh_web_phone.js', cache: false);
      return [
-@@ -980,11 +985,21 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -980,11 +984,21 @@ class _WebViewPageState extends State<WebViewPage> {
      ].join('\n');
    });
  
@@ -32118,7 +32100,7 @@ index 0373f3a..c6007f6 100644
      }
    }
  
-@@ -1001,6 +1016,7 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -1001,6 +1015,7 @@ class _WebViewPageState extends State<WebViewPage> {
  
    void _onHide() {
      _hiddenAt = DateTime.now();
@@ -32126,7 +32108,7 @@ index 0373f3a..c6007f6 100644
      _appHidden = true;
      _syncPause();
    }
-@@ -1191,7 +1207,9 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -1191,7 +1206,9 @@ class _WebViewPageState extends State<WebViewPage> {
                    ),
                  ),
                switch (insets.chrome) {
@@ -32137,7 +32119,7 @@ index 0373f3a..c6007f6 100644
                  WebChrome.inline => _inlineControls(padding, hidden: insets.compact),
                  WebChrome.side => _sideControls(padding),
                  WebChrome.bar => _bar(context, padding),
-@@ -1203,31 +1221,6 @@ class _WebViewPageState extends State<WebViewPage> {
+@@ -1203,31 +1220,6 @@ class _WebViewPageState extends State<WebViewPage> {
      );
    }
  
