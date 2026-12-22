@@ -18474,10 +18474,10 @@ index fdd46a7..a610b08 100644
  
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt
 new file mode 100644
-index 0000000..efad7a2
+index 0000000..0f83b85
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/KeepAliveGuard.kt
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,213 @@
 +package io.github.ccch1mneyyy.dsh_app.runtime
 +
 +import android.content.Context
@@ -18651,7 +18651,10 @@ index 0000000..efad7a2
 +        return result["ok"] == true && (result["rc"] as? Number)?.toInt() == 0
 +    }
 +
-+    /** Each exemption is best effort: a ROM that refuses it must not break the engine. */
++    /** Each exemption is best effort: a ROM that refuses it must not break the engine.
++     *  No fixed-performance-mode command: forcing the CPU's top performance mode for the
++     *  engine's whole lifetime is a real battery/heat cost and keep-alive does not need it
++     *  (whitelist + background app ops + active standby bucket + the wake lock are enough). */
 +    private fun applyExemptions(app: Context, bg: BackgroundControl) {
 +        val commands = mutableListOf(
 +            "cmd deviceidle whitelist +$PKG",
@@ -18659,7 +18662,6 @@ index 0000000..efad7a2
 +            "cmd appops set $PKG RUN_IN_BACKGROUND allow",
 +            "am set-standby-bucket $PKG active",
 +        )
-+        commands += "cmd power set-fixed-performance-mode-enabled true"
 +        for (cmd in commands) okTwice(bg, cmd)
 +    }
 +
