@@ -18107,6 +18107,28 @@ index 0000000..65d2bbb
 +        null
 +    }
 +}
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/CrashClassifier.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/CrashClassifier.kt
+index f8b1693..91ec820 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/CrashClassifier.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/CrashClassifier.kt
+@@ -83,6 +83,9 @@ object CrashClassifier {
+         Regex("^[A-Za-z]*Error: dsh: "),
+         Regex("^dsh: profile startup and cleanup failed"),
+     )
++    // Boot finished without its bundles coming up: DSH prints this and exits 0 before ready.
++    // Without it the exit looks like an external kill ("内存不足或系统省电").
++    private val STARTUP_INCOMPLETE = Regex("^dsh: warning: \\d+ entries did not activate$")
+     private val HEAP_OOM = Regex(
+         "^FATAL ERROR: (?:Reached heap limit|Ineffective mark-compacts near heap limit) " +
+             "Allocation failed - JavaScript heap out of memory$",
+@@ -165,6 +168,7 @@ object CrashClassifier {
+         // later it stays KILLED, which restarts. Neither names a culprit plugin.
+         val early = exitCode != 0 && (readyAt == null || now - readyAt <= EARLY_WINDOW_MS)
+         val fatal = tail.firstOrNull(::isFatal) ?: tail.firstOrNull { HEAP_OOM.matches(it) }?.takeIf { early }
++            ?: tail.firstOrNull { readyAt == null && STARTUP_INCOMPLETE.matches(it) }
+         val launch = if (readyAt == null && exitCode != 0) tail.firstOrNull {
+             EXEC_FAILED.matches(it) || (!directEngine && (PROOT_EXEC_FAILED.matches(it) || it == PROOT_ASSERT_FAILED ||
+                 (exitCode == 127 && it == ENV_SHELL_EXEC_FAILED))) ||
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DirectLaunch.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DirectLaunch.kt
 index 3b9d192..1affda5 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DirectLaunch.kt
@@ -18299,7 +18321,7 @@ index 1c0f371..3d67f31 100644
                  .addAction(Notification.Action.Builder(null, PhoneNotificationMarker.label(AppStrings.get(context, R.string.service_stop)), stop).build())
                  .build()
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/GuestSetup.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/GuestSetup.kt
-index fdd46a7..c07c380 100644
+index fdd46a7..a8aeab1 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/GuestSetup.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/GuestSetup.kt
 @@ -31,7 +31,7 @@ object GuestSetup {
@@ -18336,7 +18358,7 @@ index fdd46a7..c07c380 100644
              } else "") + (if (english) DIAGNOSTICS_SECTION_EN else DIAGNOSTICS_SECTION).replace(
                  "{PATH}",
                  if (directEngine) "${rootfs.canonicalPath}/root/.dsh/dsh-app/diagnostics.md"
-@@ -280,12 +284,185 @@ object GuestSetup {
+@@ -280,12 +284,243 @@ object GuestSetup {
  
      /** Up to two of the network's servers, IPv4 first, then the public fallbacks: three in all. */
      fun pickDns(addrs: List<InetAddress>): List<String> {
@@ -18473,13 +18495,17 @@ index fdd46a7..c07c380 100644
 +     * 清理 profile 里已解析不到的 bundle 登记（比如 `@deepseek-ai/dsh-client-ui-exec-host`，
 +     * 旧版/别的客户端或卸载过的插件留在 `root/.dsh/profiles/<name>/package.json` 的
 +     * `dsh.profile.bundles` 里）。dsh 只自动清它自己的 retired 列表，这种登记每次启动都会
-+     * 打一行 `skipping profile bundle ...` 并在启动诊断里报错。这里只保留能从 profile 的
-+     * node_modules 或 dsh 安装目录解析到的包，写回 package.json；返回删掉的条数。
++     * 打一行 `skipping profile bundle ...`。只保留能从 profile 的 node_modules 或 dsh 安装
++     * 目录解析到的包，写回 package.json；返回删掉的条数。
++     *
++     * 找不到 dsh 安装目录时什么都不做：无法解析的根目录会把每个 bundle 都当成缺失，
++     * build 142 正是漏了 `/opt/dsh/node_modules`，把 `dsh-base` 这些一起剪掉了。
 +     */
 +    fun pruneProfileBundles(rootfs: File): Int = runCatching {
 +        val profiles = File(rootfs, "root/.dsh/profiles")
 +        if (!profiles.isDirectory) return 0
 +        val roots = bundleSearchRoots(rootfs)
++        if (roots.isEmpty()) return 0
 +        var droppedAll = 0
 +        for (dir in profiles.listFiles()?.filter { it.isDirectory }.orEmpty()) {
 +            val manifest = File(dir, "package.json")
@@ -18487,38 +18513,92 @@ index fdd46a7..c07c380 100644
 +            val json = runCatching { org.json.JSONObject(manifest.readText()) }.getOrNull() ?: continue
 +            val profile = json.optJSONObject("dsh")?.optJSONObject("profile") ?: continue
 +            val bundles = profile.optJSONArray("bundles") ?: continue
-+            fun resolves(name: String): Boolean {
-+                if (!File(dir, "node_modules").isDirectory && roots.isEmpty()) return false
-+                if (File(dir, "node_modules/$name").exists()) return true
-+                return roots.any { File(it, name).exists() }
-+            }
 +            val kept = org.json.JSONArray()
 +            var dropped = 0
 +            for (i in 0 until bundles.length()) {
 +                val name = bundles.optString(i)
-+                if (name.isNotEmpty() && resolves(name)) kept.put(name) else dropped++
++                if (name.isEmpty()) continue
++                if (resolvesBundle(dir, roots, name)) kept.put(name) else dropped++
 +            }
 +            if (dropped == 0) continue
 +            profile.put("bundles", kept)
-+            val tmp = File(dir, ".package.json.tmp")
-+            tmp.writeText(json.toString(2) + "\n")
-+            if (!tmp.renameTo(manifest)) {
-+                manifest.writeText(json.toString(2) + "\n")
-+                tmp.delete()
-+            }
++            writeProfileJson(manifest, json)
 +            droppedAll += dropped
 +        }
 +        droppedAll
 +    }.getOrDefault(0)
 +
-+    /** bundle 包可能在的地方：各 profile 的 node_modules，以及 dsh 安装的几层 node_modules。 */
-+    private fun bundleSearchRoots(rootfs: File): List<File> = listOf(
-+        "usr/local/lib/node_modules",
-+        "usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules",
-+        "opt/dsh/lib/node_modules",
-+        "opt/dsh/lib/node_modules/@deepseek-ai/dsh/node_modules",
-+        "opt/node/lib/node_modules",
-+    ).map { File(rootfs, it) }.filter { it.isDirectory }
++    /**
++     * 把上次健康运行的插件集（[LastKnownGood] 快照里的 `dsh.profile.bundles`）里现在还在、
++     * 但 profile 已经漏掉的 bundle 补回 web profile：按快照原顺序重建，快照之后新增的条目
++     * 留在后面。用于修复 build 142 的剪枝误删（丢过 `@deepseek-ai/dsh-base` 等 13 项）。
++     * 返回补回的条数。
++     */
++    fun restoreProfileBundles(rootfs: File, snapshot: List<String>): Int = runCatching {
++        if (snapshot.isEmpty()) return 0
++        val dir = File(rootfs, "root/.dsh/profiles/web")
++        val manifest = File(dir, "package.json")
++        if (!manifest.isFile) return 0
++        val roots = bundleSearchRoots(rootfs)
++        val json = runCatching { org.json.JSONObject(manifest.readText()) }.getOrNull() ?: return 0
++        val profile = json.optJSONObject("dsh")?.optJSONObject("profile") ?: return 0
++        val current = profile.optJSONArray("bundles") ?: return 0
++        val existing = (0 until current.length()).mapNotNull { current.optString(it).takeIf { n -> n.isNotEmpty() } }
++        val have = existing.toSet()
++        var restored = 0
++        val merged = mutableListOf<String>()
++        for (name in snapshot) {
++            if (name in have) {
++                if (name !in merged) merged += name
++            } else if (resolvesBundle(dir, roots, name)) {
++                if (name !in merged) merged += name
++                restored++
++            }
++        }
++        if (restored == 0) return 0
++        for (name in existing) if (name !in merged) merged += name
++        profile.put("bundles", org.json.JSONArray(merged))
++        writeProfileJson(manifest, json)
++        restored
++    }.getOrDefault(0)
++
++    /** bundle 包解析：profile 自己的 node_modules，或 dsh 安装的 node_modules（含 dsh 自带的嵌套一层）。 */
++    private fun resolvesBundle(profileDir: File, roots: List<File>, name: String): Boolean =
++        File(profileDir, "node_modules/$name").exists() || roots.any { File(it, name).exists() }
++
++    /**
++     * dsh 安装的 node_modules 根：`/opt/dsh/node_modules`（直启/引擎的实际安装）、
++     * `/opt/dsh/lib/node_modules`、`/usr/local/lib/node_modules`、`/opt/node/lib/node_modules`，
++     * 以及 dsh 包自带的嵌套 `node_modules`。没有任何一个含 `@deepseek-ai/dsh` 时返回空。
++     */
++    private fun bundleSearchRoots(rootfs: File): List<File> {
++        val dirs = mutableListOf<File>()
++        for (base in listOf(
++            "opt/dsh/node_modules",
++            "opt/dsh/lib/node_modules",
++            "usr/local/lib/node_modules",
++            "opt/node/lib/node_modules",
++        )) {
++            val dir = File(rootfs, base)
++            if (!dir.isDirectory) continue
++            dirs += dir
++            if (File(dir, "@deepseek-ai/dsh/package.json").isFile) {
++                File(dir, "@deepseek-ai/dsh/node_modules").takeIf { it.isDirectory }?.let { dirs += it }
++            }
++        }
++        return if (dirs.any { File(it, "@deepseek-ai/dsh/package.json").isFile }) dirs else emptyList()
++    }
++
++    /** Android 的 org.json 会把 `/` 转义成 `\/`；写回时还原，文件保持 DSH 自己的样子。 */
++    private fun writeProfileJson(manifest: File, json: org.json.JSONObject) {
++        val text = json.toString(2).replace("\\/", "/") + "\n"
++        val tmp = File(manifest.parentFile, ".package.json.tmp")
++        tmp.writeText(text)
++        if (!tmp.renameTo(manifest)) {
++            manifest.writeText(text)
++            tmp.delete()
++        }
++    }
 +
      fun writeResolvConf(rootfs: File, servers: List<String>): DnsConfigReport =
          writeResolvConf(rootfs, servers, Os::rename)
@@ -18756,7 +18836,7 @@ index 3b9544f..c631220 100644
  
      /** `/root/手机存储` → `/sdcard` inside the rootfs, present only while the mode is on. */
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
-index 9a81326..80ca81d 100644
+index 9a81326..e537e65 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt
 @@ -199,6 +199,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
@@ -18792,11 +18872,16 @@ index 9a81326..80ca81d 100644
          }
          setPhase(Phase.INSTALLING)
          worker.execute {
-@@ -702,6 +710,24 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -702,6 +710,29 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                      log("[dsh-app] completed engine cleanup failed: ${e.message}", "system")
                  }
                  noteDns(GuestSetup.writeResolvConf(app, installer.rootfs), DnsConfigSource.START)
 +                GuestSetup.writeNpmConfig(app, installer.rootfs)
++                val lkg = LastKnownGood.load(lkgFile)
++                val restoredBundles = GuestSetup.restoreProfileBundles(installer.rootfs, lkg?.snapshot?.bundles.orEmpty())
++                if (restoredBundles > 0) {
++                    log("[dsh-app] restored $restoredBundles profile bundle(s) from the last good plugin set", "system")
++                }
 +                val prunedBundles = GuestSetup.pruneProfileBundles(installer.rootfs)
 +                if (prunedBundles > 0) {
 +                    log("[dsh-app] pruned $prunedBundles unresolved profile bundle(s)", "system")
@@ -18817,7 +18902,7 @@ index 9a81326..80ca81d 100644
                  val storage = pendingPhoneStorage && PhoneStorage.isGranted(app) && PhoneStorage.binds().isNotEmpty()
                  PhoneStorage.syncShortcut(installer.rootfs, storage)
                  // Phone control: bridge up and guest files written before DSH starts; off in safe mode.
-@@ -722,6 +748,49 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -722,6 +753,49 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                  val env = LinkedHashMap<String, String>()
                  env["TZ"] = java.util.TimeZone.getDefault().id
                  env.putAll(pendingEnv)
@@ -18867,7 +18952,7 @@ index 9a81326..80ca81d 100644
                  workspaceRecovery.applyEnvironment(env)
                  PerformancePolicy.applyEngineEnvironment(app, env, manifest.launchArgv, manifest.launchEnv)
                  if (safe) {
-@@ -788,6 +857,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -788,6 +862,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                      if (!safe) GuestSetup.writeAgentsMd(
                          installer.rootfs, storage, phone && PhoneControl.switchedOn(app), pendingVisualReplies, actualDirect,
                          nativeLocale = if (AppStrings.isEnglish(app)) "en" else "zh-CN",
@@ -18875,7 +18960,7 @@ index 9a81326..80ca81d 100644
                      )
                  }
                  if (phone) PhoneControl.get(app).launched(p.phoneMounted)
-@@ -1387,7 +1457,38 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+@@ -1387,7 +1462,38 @@ class RuntimeController private constructor(private val app: Context) : DshProce
          }
      }
  
@@ -18915,6 +19000,20 @@ index 9a81326..80ca81d 100644
  
      private fun setPhase(next: Phase) {
          if (next == Phase.ERROR && serviceRecovery.canRecreate) note("[dsh-app] runtime failed; system service recreation disabled")
+@@ -1425,7 +1531,12 @@ class RuntimeController private constructor(private val app: Context) : DshProce
+         private const val K_DIRECT_FAILED = "directEngineFailedRuntime"
+         private const val K_TAWC_ENGINE = "tawcEngine"
+         /** Runtime version tawcroot failed to start DSH with. */
+-        private const val K_TAWC_FAILED = "tawcEngineFailedRuntime"
++        /**
++         * Runtime version tawcroot failed to start DSH with. `.v2`: build 142 also wrote this
++         * for an engine that exited 0 after booting under tawcroot (a broken profile), which
++         * turned tawcroot off for the runtime; the new key ignores those stale marks.
++         */
++        private const val K_TAWC_FAILED = "tawcEngineFailedRuntime.v2"
+         private const val MAIN_FAILURE_LOG = "failure-normal.log"
+         private const val LATEST_FAILURE_LOG = "failure-latest.log"
+ 
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeLogs.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeLogs.kt
 index fcd054f..b4282c5 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeLogs.kt
@@ -19038,6 +19137,23 @@ index b823148..91a8fa0 100644
              "backgroundProtection" -> result.success(protection.status())
              "setBackgroundProtection" -> setBackgroundProtection(call, result)
              "openBackgroundProtectionSettings" -> result.success(openBackgroundProtectionSettings())
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/SafeMode.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/SafeMode.kt
+index ca0ef74..b899f88 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/SafeMode.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/SafeMode.kt
+@@ -86,7 +86,11 @@ object SafePolicy {
+     fun tawcLaunchFailed(failure: RunFailure, tawc: Boolean, launchAttempted: Boolean): Boolean =
+         tawc && launchAttempted &&
+             failure.kind != FailureKind.NO_SPACE &&
+-            failure.kind != FailureKind.STARTUP_FAILED
++            failure.kind != FailureKind.STARTUP_FAILED &&
++            // An engine that exits by itself with code 0 did run under tawcroot (its own
++            // output explains why); that is not a tawcroot launch failure, and blaming
++            // tawcroot would turn it off for this runtime and untangle every linked file.
++            failure.exitCode != 0
+ 
+     /**
+      * A synchronous exception during process setup should mark tawcroot as failed only once
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
 index 0ca549f..869547f 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt
@@ -19572,6 +19688,27 @@ index a8db72c..2ae0cbd 100644
          val tap = PhoneToolCatalog.tools.single { it.name == PhoneToolCatalog.TAP_XY }
          assertEquals(listOf("observation", "x", "y"), tap.required)
          assertEquals(listOf("observation", "x", "y", "action", "x2", "y2", "duration_ms"), tap.properties.keys.toList())
+diff --git a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcFallbackAttributionTest.kt b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcFallbackAttributionTest.kt
+index 50a0b5a..b99849b 100644
+--- a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcFallbackAttributionTest.kt
++++ b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcFallbackAttributionTest.kt
+@@ -43,6 +43,16 @@ class TawcFallbackAttributionTest {
+         assertFalse(SafePolicy.tawcLaunchFailed(seccompKill, tawc = true, launchAttempted = false))
+         assertFalse(SafePolicy.tawcLaunchFailed(seccompKill, tawc = false, launchAttempted = true))
+ 
++        // DSH ran under tawcroot and exited by itself with code 0 because its bundles did not
++        // come up (e.g. a broken profile): a startup failure, not a tawcroot launch failure and
++        // not an external kill.
++        val dshSelfExit = classify(listOf("dsh: warning: 11 entries did not activate"), code = 0)
++        assertEquals(FailureKind.STARTUP_FAILED, dshSelfExit.kind)
++        assertFalse(SafePolicy.tawcLaunchFailed(dshSelfExit, tawc = true, launchAttempted = true))
++        val silentZero = classify(emptyList(), code = 0)
++        assertEquals(FailureKind.KILLED, silentZero.kind)
++        assertFalse(SafePolicy.tawcLaunchFailed(silentZero, tawc = true, launchAttempted = true))
++
+         val noSpace = classify(listOf("ENOSPC: no space left on device"), code = 1)
+         val pluginFatal = classify(listOf("dsh: startup failed: plugin missing"), code = 1)
+         val envFatal = classify(listOf("Error: dsh: launch-only variable PATH in .env"), code = 1)
 diff --git a/app/assets/dshgo/direct/dns.mjs b/app/assets/dshgo/direct/dns.mjs
 new file mode 100644
 index 0000000..0678ba9
